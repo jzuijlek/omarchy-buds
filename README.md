@@ -55,20 +55,18 @@ an empty surface.
 
 ## Install
 
+Omarchy clones the plugin into `~/.config/omarchy/plugins/`. It never runs
+`setup` for you, and it refuses a plugin folder that contains symlinks.
+
 ```
 omarchy plugin add https://github.com/jzuijlek/omarchy-buds --enable
 ~/.config/omarchy/plugins/io.github.jzuijlek.omarchybuds/setup
 ```
 
-`--enable` already places the widget on the right of the bar. A local copy
-or symlink (without `plugin add`) is discovered disabled, so enable it after
-`setup`:
-
-```
-omarchy plugin enable io.github.jzuijlek.omarchybuds --section right
-```
-
-`omarchy bar move` only works once the widget is already on the bar.
+`--enable` places the widget in `barWidget.defaultSection` (right). `omarchy
+bar move` only works once the widget is already on the bar. After a later
+`git push`, `omarchy plugin update io.github.jzuijlek.omarchybuds` fast-forwards
+that checkout.
 
 `setup` installs `rust`, `dbus` and `pkgconf` if they are missing, builds the
 daemon into `~/.local`, and enables `galaxybudsd.service`. The icon stays
@@ -133,17 +131,12 @@ opening anything.
 
 ## Tests
 
-`Model.js` holds the parsing and formatting, with no QML imports, so it runs
-outside the shell:
+The same checks Omarchy runs at load time, plus the panel parser and the SPP
+codec:
 
 ```
+omarchy plugin validate .
 deno run --allow-read tests/model.test.js
-```
-
-`daemon/` has its own unit tests, including MagicPodsCore's Buds 3 Pro packet
-vectors:
-
-```
 cd daemon && cargo test --workspace
 ```
 

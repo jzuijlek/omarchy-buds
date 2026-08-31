@@ -19,8 +19,7 @@ systemctl --user restart galaxybudsd.service
 
 echo "galaxybudsd is running."
 
-# A local drop or symlink is discovered disabled; git `plugin add --enable`
-# already did this. Enable is what actually puts the widget on the bar.
+# plugin add --enable already placed the widget. A hand drop still needs this.
 if omarchy plugin enable io.github.jzuijlek.omarchybuds --section right; then
   echo "The bar widget is enabled on the right."
 else

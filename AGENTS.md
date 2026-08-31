@@ -15,12 +15,20 @@ daemon instead.
 ## Build and test
 
 ```bash
+omarchy plugin validate .
 deno run --allow-read tests/model.test.js
 cd daemon && cargo test --workspace
 ```
 
-Users install with `omarchy plugin add` then `setup`. Do not offer a green
-suite as proof a Bluetooth fix works; that needs the pair on the box.
+`omarchy plugin validate` is the authoring contract from
+`/usr/share/omarchy/shell/README.md`. It refuses reserved `omarchy.*` ids,
+unsafe entry points, missing kind entry points, and any symlink inside the
+plugin folder. Do not install this tree by symlink into
+`~/.config/omarchy/plugins/`; that copy fails validate. Users install with
+`omarchy plugin add <git-url> --enable` then `setup`.
+
+Do not offer a green suite as proof a Bluetooth fix works; that needs the
+pair on the box.
 
 ## House style
 

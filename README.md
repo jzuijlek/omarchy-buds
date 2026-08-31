@@ -1,19 +1,47 @@
-# Galaxy Buds 3 Pro for Omarchy
+# Galaxy Buds for Omarchy
 
-Battery for each bud and the case, the listening modes, and wear state, drawn
-in Omarchy's own panel idiom.
+Battery for each bud and the case, the listening modes the pair actually
+has, and wear state, drawn in Omarchy's own panel idiom.
 
 <p align="center">
-  <img src="preview.png" alt="The Galaxy Buds 3 Pro panel open in the Omarchy bar" width="380">
+  <img src="preview.png" alt="The Galaxy Buds panel open in the Omarchy bar" width="380">
 </p>
 
 Follows the shape of [omarchy-pods](https://github.com/thisisgm/omarchy-pods),
-the AirPods panel for Omarchy, adapted to what Galaxy Buds 3 Pro actually
-expose over Samsung's SPP channel. The protocol facts come from
+the AirPods panel for Omarchy, adapted to what Galaxy Buds expose over
+Samsung's SPP channel. The protocol facts come from
 [MagicPodsCore](https://github.com/steam3d/MagicPodsCore) (the backend of
 [omarchpods](https://github.com/tomycostantino/omarchpods)), reimplemented
-rather than wrapped: omarchpods is a TUI, not a bar widget, and has only been
-tested with AirPods.
+rather than wrapped: omarchpods is a TUI, not a bar widget.
+
+## Supported pairs
+
+The same Galaxy Buds line MagicPodsCore lists, plus the later models its
+source already knows how to identify:
+
+| Model | Battery | Listening modes |
+|---|---|---|
+| Galaxy Buds | left / right | — |
+| Galaxy Buds+ | left / right / case | — |
+| Galaxy Buds Live | left / right / case | — |
+| Galaxy Buds Pro | left / right / case | Off, Ambient, ANC |
+| Galaxy Buds 2 | left / right / case | Off, Ambient, ANC |
+| Galaxy Buds 2 Pro | left / right / case | Off, Ambient, ANC |
+| Galaxy Buds FE | left / right / case | Off, Ambient, ANC |
+| Galaxy Buds Core | left / right / case | Off, Ambient, ANC |
+| Galaxy Buds 3 | left / right / case | Off, ANC |
+| Galaxy Buds 3 Pro | left / right / case | Off, Ambient, Adaptive, ANC |
+| Galaxy Buds 3 FE | left / right / case | Off, Ambient, ANC |
+| Galaxy Buds 4 | left / right / case | Off, Ambient, Adaptive, ANC |
+| Galaxy Buds 4 Pro | left / right / case | Off, Ambient, Adaptive, ANC |
+
+Listening mode is hidden when the pair has none, or when MagicPodsCore
+disabled it (Live: the ANC switch did not round-trip). Only Buds 3 Pro has
+been live-tested here; the rest follows MagicPodsCore's measured offsets
+and coloured model ids.
+
+The daemon picks the connected pair, then any identified Galaxy Buds. Pass
+`--device <MAC>` if more than one pair is paired.
 
 ## What it shows
 
@@ -21,9 +49,9 @@ tested with AirPods.
   charging hint and, for the buds, whether they are in the case or in-ear.
   Nothing else on a Linux box knows these numbers: this comes from the SPP
   RFCOMM channel, not `org.bluez.Battery1`.
-- **Listening mode** — Off, Ambient, Adaptive or Noise Cancellation. All four
-  are present on Buds 3 Pro; plain Buds 3 drop Ambient and Adaptive, which is
-  why this plugin is the Pro.
+- **Listening mode** — the subset that pair actually has, from Off / Ambient
+  / Adaptive / Noise Cancellation. The panel does not offer a mode the
+  firmware will ignore.
 
 ## Deliberately absent
 
@@ -38,7 +66,8 @@ tested with AirPods.
 
 - **The daemon in [`daemon/`](daemon), built and running.** See
   [daemon/README.md](daemon/README.md).
-- Galaxy Buds 3 Pro paired to the machine through the usual Bluetooth flow.
+- A supported Galaxy Buds pair paired to the machine through the usual
+  Bluetooth flow.
 
 ## How it works
 
@@ -120,7 +149,7 @@ omarchy plugin remove io.github.jzuijlek.omarchybuds
 | `esc` | close |
 
 Left click opens the panel. Right click cycles the listening mode without
-opening anything.
+opening anything. Shortcuts for a mode the pair does not have are ignored.
 
 ## Settings
 
@@ -147,7 +176,8 @@ The hard part is not this panel. It is the Samsung SPP reverse-engineering in
 Maslov** and **Andrei Litvintsev**, and independently in
 [GalaxyBudsClient](https://github.com/timschneeb/GalaxyBudsClient) by **Tim
 Schneeberger**. `galaxybudsd` is a thin SPP client written against packets
-those projects already measured.
+those projects already measured, including the per-model coloured ids and
+EXTENDED_STATUS charging offsets.
 
 [omarchpods](https://github.com/tomycostantino/omarchpods) is Tomas
 Costantino's MagicPodsCore TUI for Omarchy. This plugin does not wrap it;

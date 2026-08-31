@@ -1,4 +1,4 @@
-//! Owns the Bluetooth RFCOMM connection to the Galaxy Buds 3 Pro and the
+//! Owns the Bluetooth RFCOMM connection to a Galaxy Buds pair and the
 //! Samsung SPP session running over it: connecting, reconnecting after the
 //! socket resets, and translating frames into `Status` updates.
 
@@ -13,8 +13,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, Mutex};
 
 use galaxybuds_common::{
-    apply_frame, encode, feed_frames, is_buds3_pro_uuids, looks_like_buds3_pro_name, AncMode,
-    Status, MSG_NOISE_CONTROLS, SPP_UUID,
+    apply_frame, encode_for_model, feed_frames_for_model, identify, looks_like_galaxy_buds_name,
+    AncMode, Model, Status, MSG_NOISE_CONTROLS, SPP_LEGACY, SPP_NEW, SPP_SMEP, SPP_STANDARD,
 };
 
 use crate::status_writer::StatusWriter;
@@ -31,6 +31,7 @@ pub enum Command {
 pub async fn run(
     session: Session,
     addr: Address,
+    model: Model,
     status: Arc<Mutex<Status>>,
     commands: mpsc::Receiver<Command>,
     writer: StatusWriter,
@@ -43,11 +44,11 @@ pub async fn run(
         {
             let mut st = status.lock().await;
             st.device_name = dev.alias().await.unwrap_or_default();
-            st.model_name = "Galaxy Buds 3 Pro".to_string();
+            st.apply_model(model);
             writer.publish(&st).await;
         }
 
-        match run_once(&session, &dev, &status, &commands, &writer).await {
+        match run_once(&session, &dev, model, &status, &commands, &writer).await {
             Ok(()) => tracing::warn!("spp session ended, reconnecting"),
             Err(err) => tracing::warn!(error = ?err, "spp session failed, reconnecting"),
         }
@@ -66,12 +67,13 @@ pub async fn run(
 async fn run_once(
     session: &Session,
     dev: &Device,
+    model: Model,
     status: &Arc<Mutex<Status>>,
     commands: &Arc<Mutex<mpsc::Receiver<Command>>>,
     writer: &StatusWriter,
 ) -> Result<()> {
-    tracing::info!("connecting to Galaxy Buds SPP profile");
-    let mut stream = connect_spp_rfcomm(session, dev).await?;
+    tracing::info!(model = model.slug(), "connecting to Galaxy Buds SPP profile");
+    let mut stream = connect_spp_rfcomm(session, dev, model).await?;
     tracing::info!("SPP profile connected");
 
     {
@@ -98,7 +100,7 @@ async fn run_once(
                             tracing::warn!(mode, "refusing to send unknown anc mode");
                             continue;
                         };
-                        let frame = encode(MSG_NOISE_CONTROLS, &[anc as u8]);
+                        let frame = encode_for_model(model, MSG_NOISE_CONTROLS, &[anc as u8]);
                         if let Err(err) = stream.write_all(&frame).await {
                             return Err(err.into());
                         }
@@ -113,7 +115,7 @@ async fn run_once(
                     Ok(n) => n,
                     Err(err) => return Err(err.into()),
                 };
-                let frames = feed_frames(&mut buf, &read_buf[..n]);
+                let frames = feed_frames_for_model(model, &mut buf, &read_buf[..n]);
                 if frames.is_empty() {
                     continue;
                 }
@@ -131,12 +133,18 @@ async fn run_once(
     }
 }
 
-// Standard Serial Port Profile, which Buds 3 Pro also advertise alongside the
-// vendor UUID. SmepSpp is GalaxyBudsClient's "alt mode" UUID, present on this pair.
-const SPP_STANDARD: &str = "00001101-0000-1000-8000-00805f9b34fb";
-const SPP_SMEP: &str = "f8620674-a1ed-41ab-a8b9-de9ad655729d";
+fn spp_uuid_candidates(model: Model) -> Vec<&'static str> {
+    let preferred = model.preferred_spp_uuid();
+    let mut uuids = vec![preferred];
+    for extra in [SPP_NEW, SPP_SMEP, SPP_STANDARD, SPP_LEGACY] {
+        if extra != preferred {
+            uuids.push(extra);
+        }
+    }
+    uuids
+}
 
-async fn connect_spp_rfcomm(session: &Session, dev: &Device) -> Result<Stream> {
+async fn connect_spp_rfcomm(session: &Session, dev: &Device, model: Model) -> Result<Stream> {
     if !dev.is_connected().await.unwrap_or(false) {
         match tokio::time::timeout(Duration::from_secs(5), dev.connect()).await {
             Ok(Ok(())) => tracing::debug!("bluez connect succeeded"),
@@ -145,7 +153,7 @@ async fn connect_spp_rfcomm(session: &Session, dev: &Device) -> Result<Stream> {
         }
     }
 
-    for uuid_str in [SPP_UUID, SPP_SMEP, SPP_STANDARD] {
+    for uuid_str in spp_uuid_candidates(model) {
         match tokio::time::timeout(Duration::from_secs(6), connect_via_profile(session, dev, uuid_str))
             .await
         {
@@ -230,46 +238,69 @@ async fn accept_profile_request(handle: &mut ProfileHandle, address: Address) ->
     anyhow::bail!("profile handle closed without a connection request")
 }
 
-pub async fn resolve_device_address(session: &Session, device: Option<&str>) -> Result<Address> {
+pub struct ResolvedDevice {
+    pub addr: Address,
+    pub model: Model,
+}
+
+pub async fn resolve_device(session: &Session, device: Option<&str>) -> Result<ResolvedDevice> {
     use std::str::FromStr;
 
+    let adapter = session.default_adapter().await?;
+
     if let Some(device) = device {
-        return Address::from_str(device)
-            .with_context(|| format!("invalid device address: {device}"));
+        let addr = Address::from_str(device)
+            .with_context(|| format!("invalid device address: {device}"))?;
+        let dev = adapter.device(addr)?;
+        let model = identify_device(&dev).await.unwrap_or(Model::Unknown);
+        return Ok(ResolvedDevice { addr, model });
     }
 
-    let adapter = session.default_adapter().await?;
-    let spp = Uuid::parse_str(SPP_UUID).expect("SPP_UUID is a valid UUID");
+    let mut named = None;
+    let mut spp_new = None;
+    let mut connected = None;
 
-    let mut fallback = None;
     for addr in adapter.device_addresses().await? {
         let dev = adapter.device(addr)?;
-        let alias = dev.alias().await.unwrap_or_default();
-        let Ok(Some(uuids)) = dev.uuids().await else {
-            if looks_like_buds3_pro_name(&alias) {
-                fallback = Some(addr);
-            }
+        let Some(model) = identify_device(&dev).await else {
             continue;
         };
-
-        let uuid_strings: Vec<String> = uuids.iter().map(|u| u.to_string()).collect();
-        if is_buds3_pro_uuids(&uuid_strings) {
-            return Ok(addr);
+        let is_connected = dev.is_connected().await.unwrap_or(false);
+        let candidate = ResolvedDevice { addr, model };
+        if is_connected {
+            connected = Some(candidate);
+            break;
         }
-        if uuids.contains(&spp) && looks_like_buds3_pro_name(&alias) {
-            return Ok(addr);
-        }
-        if uuids.contains(&spp) && fallback.is_none() {
-            fallback = Some(addr);
-        }
-        if looks_like_buds3_pro_name(&alias) {
-            fallback = Some(addr);
+        // A colour-id or alias match beats the SPP-new "probably Buds 2" fallback.
+        if model == Model::Buds2 {
+            if spp_new.is_none() {
+                spp_new = Some(candidate);
+            }
+        } else if named.is_none() {
+            named = Some(candidate);
         }
     }
 
-    fallback.ok_or_else(|| {
-        anyhow::anyhow!(
-            "no paired Galaxy Buds 3 Pro found; pair them first, or pass --device <MAC>"
-        )
-    })
+    connected
+        .or(named)
+        .or(spp_new)
+        .ok_or_else(|| {
+            anyhow::anyhow!("no paired Galaxy Buds found; pair them first, or pass --device <MAC>")
+        })
+}
+
+async fn identify_device(dev: &Device) -> Option<Model> {
+    let alias = dev.alias().await.unwrap_or_default();
+    let uuid_strings: Vec<String> = match dev.uuids().await {
+        Ok(Some(uuids)) => uuids.iter().map(|u| u.to_string()).collect(),
+        _ => Vec::new(),
+    };
+    if uuid_strings.is_empty() {
+        return if looks_like_galaxy_buds_name(&alias) {
+            identify(std::iter::empty::<String>(), &alias)
+        } else {
+            None
+        };
+    }
+    identify(&uuid_strings, &alias)
 }

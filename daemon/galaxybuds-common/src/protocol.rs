@@ -1,35 +1,25 @@
 //! Samsung Galaxy Buds SPP framing and the handful of messages this daemon
 //! actually reads or writes.
 //!
-//! Frame layout (Buds2 and later, including Buds 3 Pro):
+//! Modern frame layout (Buds+ and later):
 //!
 //! ```text
 //! 0xFD | size_lo | size_hi | msg_id | payload... | crc_lo | crc_hi | 0xDD
 //! ```
 //!
-//! `size` is little-endian, with fragment/type flags in the high bits;
-//! `size & 0x3FF` is msgid + payload + CRC. CRC-16/XMODEM covers msgid and
-//! payload. Constants match what MagicPodsCore measured on Buds 3 Pro.
+//! Original Buds use 0xFE / type / size / ... / 0xEE instead. `size` is
+//! msgid + payload + CRC; on modern frames the high bits of the 16-bit
+//! size word are fragment/type flags, so `size & 0x3FF` is the length.
+//! CRC-16/XMODEM covers msgid and payload.
 
+use crate::models::{Framing, Model, EOM, LEGACY_EOM, LEGACY_SOM, SOM};
 use crate::{BudStatus, CaseStatus, Status};
-
-pub const SOM: u8 = 0xFD;
-pub const EOM: u8 = 0xDD;
 
 pub const MSG_STATUS: u8 = 96;
 pub const MSG_EXTENDED_STATUS: u8 = 97;
 pub const MSG_NOISE_CONTROLS_UPDATE: u8 = 119;
 pub const MSG_NOISE_CONTROLS: u8 = 120;
 pub const MSG_ACK: u8 = 66;
-
-/// RFCOMM service UUID Galaxy Buds 2 and later advertise, including Buds 3 Pro.
-pub const SPP_UUID: &str = "2e73a4ad-332d-41fc-90e2-16bef06523f2";
-
-/// Prefix BlueZ puts on the 16-bit coloured model id as a 128-bit UUID.
-pub const DEVICE_ID_PREFIX: &str = "d908aab5-7a90-4cbe-8641-86a553db";
-
-pub const BUDS3_PRO_SILVER: u16 = 340;
-pub const BUDS3_PRO_WHITE: u16 = 341;
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,11 +98,28 @@ pub fn crc16_xmodem(data: &[u8]) -> u16 {
 }
 
 pub fn encode(msg_id: u8, payload: &[u8]) -> Vec<u8> {
+    encode_framed(Framing::Modern, msg_id, payload)
+}
+
+pub fn encode_for_model(model: Model, msg_id: u8, payload: &[u8]) -> Vec<u8> {
+    encode_framed(model.framing(), msg_id, payload)
+}
+
+fn encode_framed(framing: Framing, msg_id: u8, payload: &[u8]) -> Vec<u8> {
     let size = 1 + payload.len() + 2;
     let mut frame = Vec::with_capacity(4 + payload.len() + 4);
-    frame.push(SOM);
-    frame.push((size as u16 & 0xFF) as u8);
-    frame.push((size as u16 >> 8) as u8);
+    match framing {
+        Framing::Modern => {
+            frame.push(SOM);
+            frame.push((size as u16 & 0xFF) as u8);
+            frame.push((size as u16 >> 8) as u8);
+        }
+        Framing::Legacy => {
+            frame.push(LEGACY_SOM);
+            frame.push(0); // request
+            frame.push(size as u8);
+        }
+    }
     frame.push(msg_id);
     frame.extend_from_slice(payload);
 
@@ -122,7 +129,10 @@ pub fn encode(msg_id: u8, payload: &[u8]) -> Vec<u8> {
     let crc = crc16_xmodem(&crc_input);
     frame.push((crc & 0xFF) as u8);
     frame.push((crc >> 8) as u8);
-    frame.push(EOM);
+    frame.push(match framing {
+        Framing::Modern => EOM,
+        Framing::Legacy => LEGACY_EOM,
+    });
     frame
 }
 
@@ -132,14 +142,27 @@ pub struct Frame {
     pub payload: Vec<u8>,
 }
 
-/// Decode one complete frame. Returns `None` if the buffer is not a valid
-/// SPP packet (bad SOM/EOM, short, or CRC mismatch).
+/// Decode one complete modern frame. Returns `None` if the buffer is not a
+/// valid SPP packet (bad SOM/EOM, short, or CRC mismatch).
 pub fn decode_frame(buffer: &[u8]) -> Option<Frame> {
-    if buffer.len() < 6 || buffer[0] != SOM || buffer[buffer.len() - 1] != EOM {
+    decode_framed(Framing::Modern, buffer)
+}
+
+pub fn decode_framed(framing: Framing, buffer: &[u8]) -> Option<Frame> {
+    let (som, eom) = match framing {
+        Framing::Modern => (SOM, EOM),
+        Framing::Legacy => (LEGACY_SOM, LEGACY_EOM),
+    };
+    if buffer.len() < 6 || buffer[0] != som || buffer[buffer.len() - 1] != eom {
         return None;
     }
-    let header = u16::from_le_bytes([buffer[1], buffer[2]]);
-    let size = (header & 0x3FF) as usize;
+    let size = match framing {
+        Framing::Modern => {
+            let header = u16::from_le_bytes([buffer[1], buffer[2]]);
+            (header & 0x3FF) as usize
+        }
+        Framing::Legacy => buffer[2] as usize,
+    };
     if size < 3 {
         return None;
     }
@@ -168,13 +191,25 @@ pub fn decode_frame(buffer: &[u8]) -> Option<Frame> {
     Some(Frame { msg_id, payload })
 }
 
-/// Accumulate RFCOMM bytes and yield complete frames as they arrive.
+/// Accumulate RFCOMM bytes and yield complete modern frames as they arrive.
 pub fn feed_frames(buf: &mut Vec<u8>, incoming: &[u8]) -> Vec<Frame> {
+    feed_framed(Framing::Modern, buf, incoming)
+}
+
+pub fn feed_frames_for_model(model: Model, buf: &mut Vec<u8>, incoming: &[u8]) -> Vec<Frame> {
+    feed_framed(model.framing(), buf, incoming)
+}
+
+fn feed_framed(framing: Framing, buf: &mut Vec<u8>, incoming: &[u8]) -> Vec<Frame> {
+    let (som, eom) = match framing {
+        Framing::Modern => (SOM, EOM),
+        Framing::Legacy => (LEGACY_SOM, LEGACY_EOM),
+    };
     buf.extend_from_slice(incoming);
     let mut frames = Vec::new();
 
     loop {
-        let Some(start) = buf.iter().position(|&b| b == SOM) else {
+        let Some(start) = buf.iter().position(|&b| b == som) else {
             buf.clear();
             break;
         };
@@ -184,18 +219,23 @@ pub fn feed_frames(buf: &mut Vec<u8>, incoming: &[u8]) -> Vec<Frame> {
         if buf.len() < 4 {
             break;
         }
-        let header = u16::from_le_bytes([buf[1], buf[2]]);
-        let size = (header & 0x3FF) as usize;
+        let size = match framing {
+            Framing::Modern => {
+                let header = u16::from_le_bytes([buf[1], buf[2]]);
+                (header & 0x3FF) as usize
+            }
+            Framing::Legacy => buf[2] as usize,
+        };
         let total = 4 + size;
         if buf.len() < total {
             break;
         }
-        if buf[total - 1] != EOM {
+        if buf[total - 1] != eom {
             buf.drain(..1);
             continue;
         }
         let raw: Vec<u8> = buf.drain(..total).collect();
-        if let Some(frame) = decode_frame(&raw) {
+        if let Some(frame) = decode_framed(framing, &raw) {
             frames.push(frame);
         }
     }
@@ -241,6 +281,59 @@ fn parse_placement_byte(b: u8) -> Option<(Placement, Placement)> {
     Some((left, right))
 }
 
+/// Original Buds pack wear as a single enum, not two nibbles.
+fn parse_legacy_wear(b: u8) -> Option<(Placement, Placement)> {
+    match b {
+        0 => Some((Placement::Idle, Placement::Idle)),
+        1 => Some((Placement::Idle, Placement::Wearing)),
+        16 => Some((Placement::Wearing, Placement::Idle)),
+        17 => Some((Placement::Wearing, Placement::Wearing)),
+        _ => None,
+    }
+}
+
+fn parse_wear(model: Model, b: u8) -> Option<(Placement, Placement)> {
+    if model.uses_legacy_wear() {
+        parse_legacy_wear(b)
+    } else {
+        parse_placement_byte(b)
+    }
+}
+
+fn charging_from_extended(model: Model, payload: &[u8]) -> u8 {
+    let revision = payload[0];
+    let Some(offset) = model.extended_charging_offset(revision) else {
+        return 0;
+    };
+    if payload.len() > offset {
+        payload[offset]
+    } else {
+        0
+    }
+}
+
+fn charging_from_status(model: Model, payload: &[u8]) -> u8 {
+    match model {
+        Model::Buds2
+        | Model::Buds2Pro
+        | Model::BudsFe
+        | Model::BudsCore
+        | Model::Buds3
+        | Model::Buds3Pro
+        | Model::Buds3Fe
+        | Model::Buds4
+        | Model::Buds4Pro
+        | Model::Unknown => {
+            if payload.len() > 7 {
+                payload[7]
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    }
+}
+
 fn charging_left(flags: u8) -> bool {
     flags & 0b0001_0000 != 0
 }
@@ -272,16 +365,19 @@ fn apply_extended_status(status: &mut Status, payload: &[u8]) -> bool {
 
     let left_level = payload[2];
     let right_level = payload[3];
-    let case_level = if payload.len() > 7 { payload[7] } else { 255 };
-    // Buds 3 / Buds 3 Pro put charging flags at byte 42 of the extended body.
-    let charging = if payload.len() > 42 { payload[42] } else { 0 };
+    let case_level = if status.model.has_case_battery() && payload.len() > 7 {
+        payload[7]
+    } else {
+        255
+    };
+    let charging = charging_from_extended(status.model, payload);
 
     let mut left = battery_from(left_level, charging_left(charging));
     let mut right = battery_from(right_level, charging_right(charging));
     let case = case_from(case_level, charging_case(charging));
 
     if payload.len() > 6 {
-        if let Some((place_l, place_r)) = parse_placement_byte(payload[6]) {
+        if let Some((place_l, place_r)) = parse_wear(status.model, payload[6]) {
             apply_placement(&mut left, place_l);
             apply_placement(&mut right, place_r);
         }
@@ -296,7 +392,7 @@ fn apply_extended_status(status: &mut Status, payload: &[u8]) -> bool {
         status.right = right;
         changed = true;
     }
-    if status.case != case {
+    if status.has_case && status.case != case {
         status.case = case;
         changed = true;
     }
@@ -320,15 +416,19 @@ fn apply_status(status: &mut Status, payload: &[u8]) -> bool {
 
     let left_level = payload[1];
     let right_level = payload[2];
-    let case_level = if payload.len() > 6 { payload[6] } else { 255 };
-    let charging = if payload.len() > 7 { payload[7] } else { 0 };
+    let case_level = if status.model.has_case_battery() && payload.len() > 6 {
+        payload[6]
+    } else {
+        255
+    };
+    let charging = charging_from_status(status.model, payload);
 
     let mut left = battery_from(left_level, charging_left(charging));
     let mut right = battery_from(right_level, charging_right(charging));
     let case = case_from(case_level, charging_case(charging));
 
     if payload.len() > 5 {
-        if let Some((place_l, place_r)) = parse_placement_byte(payload[5]) {
+        if let Some((place_l, place_r)) = parse_wear(status.model, payload[5]) {
             apply_placement(&mut left, place_l);
             apply_placement(&mut right, place_r);
         }
@@ -343,7 +443,7 @@ fn apply_status(status: &mut Status, payload: &[u8]) -> bool {
         status.right = right;
         changed = true;
     }
-    if status.case != case {
+    if status.has_case && status.case != case {
         status.case = case;
         changed = true;
     }
@@ -371,31 +471,10 @@ fn apply_ack(status: &mut Status, payload: &[u8]) -> bool {
     apply_noise_update(status, &payload[1..])
 }
 
-/// True if a BlueZ UUID list identifies a Galaxy Buds 3 Pro by coloured model.
-pub fn is_buds3_pro_uuids(uuids: impl IntoIterator<Item = impl AsRef<str>>) -> bool {
-    for uuid in uuids {
-        let lower = uuid.as_ref().to_ascii_lowercase();
-        if let Some(hex) = lower.strip_prefix(DEVICE_ID_PREFIX) {
-            if hex.len() >= 4 {
-                if let Ok(id) = u16::from_str_radix(&hex[..4], 16) {
-                    if id == BUDS3_PRO_SILVER || id == BUDS3_PRO_WHITE {
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-    false
-}
-
-pub fn looks_like_buds3_pro_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.contains("buds3 pro") || lower.contains("buds 3 pro")
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::models::{Framing, Model, LEGACY_EOM, LEGACY_SOM};
 
     // MagicPodsCore TestsSgb::TestChecksum2: CRC of msgid 120, payload [3].
     #[test]
@@ -547,14 +626,51 @@ mod test {
     }
 
     #[test]
-    fn identifies_buds3_pro_from_coloured_uuid() {
-        assert!(is_buds3_pro_uuids([
-            "d908aab5-7a90-4cbe-8641-86a553db0154",
-            SPP_UUID,
-        ]));
-        assert!(is_buds3_pro_uuids(["D908AAB5-7A90-4CBE-8641-86A553DB0155"]));
-        assert!(!is_buds3_pro_uuids(["d908aab5-7a90-4cbe-8641-86a553db0147"]));
-        assert!(looks_like_buds3_pro_name("Jonathan's Buds3 Pro"));
-        assert!(!looks_like_buds3_pro_name("Galaxy Buds3"));
+    fn legacy_round_trip() {
+        let raw = encode_for_model(Model::Buds, MSG_STATUS, &[1, 80, 81]);
+        assert_eq!(raw[0], LEGACY_SOM);
+        assert_eq!(raw[raw.len() - 1], LEGACY_EOM);
+        let frame = decode_framed(Framing::Legacy, &raw).expect("valid legacy frame");
+        assert_eq!(frame.msg_id, MSG_STATUS);
+        assert_eq!(frame.payload, vec![1, 80, 81]);
+    }
+
+    #[test]
+    fn buds2_extended_status_reads_charging_at_36() {
+        let mut payload = vec![10u8; 44];
+        payload[0] = 10;
+        payload[2] = 50;
+        payload[3] = 60;
+        payload[7] = 70;
+        payload[36] = 0b0001_0101; // left + right + case charging
+        let frame = Frame {
+            msg_id: MSG_EXTENDED_STATUS,
+            payload,
+        };
+        let mut status = Status::default();
+        status.apply_model(Model::Buds2);
+        assert!(apply_frame(&mut status, &frame));
+        assert_eq!(status.left.level, 50);
+        assert_eq!(status.right.level, 60);
+        assert_eq!(status.case.level, 70);
+        assert!(status.left.charging);
+        assert!(status.right.charging);
+        assert!(status.case.charging);
+    }
+
+    #[test]
+    fn original_buds_ignore_case_battery() {
+        let mut status = Status::default();
+        status.apply_model(Model::Buds);
+        let frame = Frame {
+            msg_id: MSG_STATUS,
+            payload: vec![1, 80, 81, 0, 0, 17, 40, 0],
+        };
+        apply_frame(&mut status, &frame);
+        assert!(!status.has_case);
+        assert!(!status.case.available);
+        assert_eq!(status.left.level, 80);
+        assert!(status.left.wearing);
+        assert!(status.right.wearing);
     }
 }

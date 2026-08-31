@@ -12,6 +12,8 @@ Item {
   property bool connected: false
   property string deviceName: ""
   property string modelName: ""
+  property var ancModes: Model.defaultAncModes()
+  property bool hasCase: true
   property int ancMode: Model.ANC_UNKNOWN
   property bool schemaUnsupported: false
   property var leftBud: Model.defaultBud()
@@ -83,6 +85,8 @@ Item {
     connected = status.connected
     deviceName = status.deviceName
     modelName = status.modelName
+    ancModes = status.ancModes
+    hasCase = status.hasCase !== false
     leftBud = status.left
     rightBud = status.right
     caseBattery = status.caseBattery
@@ -123,12 +127,14 @@ Item {
   }
 
   function setAncMode(mode) {
+    if (!Model.modeIsAvailable(ancModes, mode)) return
     _send(Model.ancModeVerb(mode), "ancMode", mode)
   }
 
   function cycleAncMode() {
     if (!hasBuds) return
-    var modes = Model.availableModes()
+    var modes = ancModes
+    if (!modes || modes.length === 0) return
     var at = modes.indexOf(ancMode)
     // An unknown current mode has no next one, so start at the head instead of past it.
     setAncMode(at < 0 ? modes[0] : modes[(at + 1) % modes.length])

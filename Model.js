@@ -38,8 +38,11 @@ function defaultStatus() {
     schemaTooNew: false,
     connected: false,
     deviceName: "",
+    model: "",
     modelName: "",
     ancMode: ANC_UNKNOWN,
+    ancModes: defaultAncModes(),
+    hasCase: true,
     left: defaultBud(),
     right: defaultBud(),
     caseBattery: defaultCase()
@@ -76,7 +79,8 @@ function caseFrom(raw) {
 // {"anc_mode":1,"case":{"available":true,"charging":false,"level":88},
 //  "connected":true,"device_name":"Jonathan's Buds3 Pro",
 //  "left":{"available":true,"charging":false,"in_case":false,"level":74,"wearing":true},
-//  "model_name":"Galaxy Buds 3 Pro",
+//  "model":"buds3-pro","model_name":"Galaxy Buds 3 Pro","anc_modes":[0,2,3,1],
+//  "has_case":true,
 //  "right":{"available":true,"charging":false,"in_case":false,"level":81,"wearing":true},
 //  "schema_version":1}
 function parseStatus(raw) {
@@ -110,8 +114,11 @@ function parseStatus(raw) {
   status.ok = true
   status.connected = parsed.connected === true
   status.deviceName = String(parsed.device_name || "")
+  status.model = String(parsed.model || "")
   status.modelName = String(parsed.model_name || "")
   status.ancMode = intOr(parsed.anc_mode, ANC_UNKNOWN)
+  status.ancModes = availableModes(parsed.anc_modes)
+  status.hasCase = parsed.has_case !== false
   status.left = budFrom(parsed.left)
   status.right = budFrom(parsed.right)
   status.caseBattery = caseFrom(parsed["case"])
@@ -134,10 +141,29 @@ function ancModeVerb(mode) {
   return ""
 }
 
-// Fixed: Buds 3 Pro expose exactly these four states, Off first, matching
-// MagicPodsCore's GetAncModesFor. See knowledge/spp-protocol.md.
-function availableModes() {
+function defaultAncModes() {
   return [ANC_OFF, ANC_AMBIENT, ANC_ADAPTIVE, ANC_ANC]
+}
+
+function isKnownAncMode(mode) {
+  return mode === ANC_OFF || mode === ANC_ANC || mode === ANC_AMBIENT || mode === ANC_ADAPTIVE
+}
+
+// The daemon publishes the modes this pair actually has. An omitted key is
+// the old Buds 3 Pro-only schema, so fall back to all four. An empty array
+// means hide listening mode (original Buds, Buds+, Live).
+function availableModes(raw) {
+  if (!Array.isArray(raw)) return defaultAncModes()
+  var modes = []
+  for (var i = 0; i < raw.length; i++) {
+    var mode = intOr(raw[i], ANC_UNKNOWN)
+    if (isKnownAncMode(mode) && modes.indexOf(mode) < 0) modes.push(mode)
+  }
+  return modes
+}
+
+function modeIsAvailable(modes, mode) {
+  return Array.isArray(modes) && modes.indexOf(mode) >= 0
 }
 
 function levelText(level) {

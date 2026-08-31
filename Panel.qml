@@ -40,7 +40,7 @@ Panel {
   ]
   readonly property string heroPhraseText: activePhrases[phraseIndex % activePhrases.length]
 
-  readonly property var modes: Model.availableModes()
+  readonly property var modes: buds.ancModes || []
 
   // Rebuilt whenever a section appears, so j and k never land on a hidden control.
   readonly property var cursorRows: {
@@ -171,7 +171,7 @@ Panel {
           PanelHero {
             id: hero
             width: parent.width
-            title: buds.modelName !== "" ? buds.modelName : (buds.deviceName !== "" ? buds.deviceName : "Galaxy Buds 3 Pro")
+            title: buds.modelName !== "" ? buds.modelName : (buds.deviceName !== "" ? buds.deviceName : "Galaxy Buds")
             meta: buds.hasBuds ? root.heroPhraseText
               : buds.schemaUnsupported ? "Unsupported status schema"
               : buds.daemonReachable ? "Not connected"
@@ -216,6 +216,7 @@ Panel {
               BudRow { width: parent.width; label: "Left"; bud: buds.leftBud }
               BudRow { width: parent.width; label: "Right"; bud: buds.rightBud }
               BudRow {
+                visible: buds.hasCase
                 width: parent.width
                 label: "Case"
                 bud: ({ level: buds.caseBattery.level, charging: buds.caseBattery.charging, inCase: false, wearing: false })
@@ -224,12 +225,12 @@ Panel {
           }
 
           PanelSeparator {
-            visible: buds.hasBattery && buds.hasBuds
+            visible: buds.hasBattery && buds.hasBuds && root.modes.length > 0
             foreground: root.foreground
           }
 
           Column {
-            visible: buds.hasBuds
+            visible: buds.hasBuds && root.modes.length > 0
             width: parent.width
             spacing: Style.space(10)
 
@@ -258,7 +259,7 @@ Panel {
             visible: root.guidanceVisible
             width: parent.width
             text: buds.daemonReachable
-              ? "Connect your Galaxy Buds 3 Pro to see battery and listening controls."
+              ? "Connect your Galaxy Buds to see battery and listening controls."
               : "Start the galaxybudsd daemon to see battery and listening controls."
             color: root.dim
             font.family: root.fontFamily

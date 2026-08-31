@@ -1,4 +1,4 @@
-//! Background daemon for the Galaxy Buds 3 Pro Omarchy panel.
+//! Background daemon for the Galaxy Buds Omarchy panel.
 //!
 //! Connects to the Samsung SPP RFCOMM channel, reads battery, wear and ANC
 //! updates, and publishes them to `$XDG_STATE_HOME/galaxybuds/status.json`
@@ -20,10 +20,10 @@ use galaxybuds_common::Status;
 #[command(
     author,
     version,
-    about = "Daemon that publishes Galaxy Buds 3 Pro status for the Omarchy panel"
+    about = "Daemon that publishes Galaxy Buds status for the Omarchy panel"
 )]
 struct Args {
-    /// Bluetooth address of the Galaxy Buds 3 Pro (searches paired devices
+    /// Bluetooth address of the Galaxy Buds (searches paired devices
     /// if unspecified).
     #[arg(short, long)]
     device: Option<String>,
@@ -50,11 +50,23 @@ async fn main() -> Result<()> {
     let session = bluer::Session::new()
         .await
         .context("failed to open a BlueZ session")?;
-    let addr = spp_link::resolve_device_address(&session, args.device.as_deref()).await?;
+    let resolved = spp_link::resolve_device(&session, args.device.as_deref()).await?;
 
-    tracing::info!(%addr, "targeting device");
+    tracing::info!(%resolved.addr, model = resolved.model.slug(), "targeting device");
+    {
+        let mut st = status.lock().await;
+        st.apply_model(resolved.model);
+        writer.publish(&st).await;
+    }
 
-    let link_task = spp_link::run(session, addr, status.clone(), cmd_rx, writer.clone());
+    let link_task = spp_link::run(
+        session,
+        resolved.addr,
+        resolved.model,
+        status.clone(),
+        cmd_rx,
+        writer.clone(),
+    );
     let control_task = control_socket::serve(socket_path.clone(), status.clone(), cmd_tx, writer.clone());
 
     tokio::select! {
@@ -170,7 +182,7 @@ mod control_socket {
         }
 
         if !status.lock().await.connected {
-            return "error: not connected to Galaxy Buds 3 Pro".to_string();
+            return "error: not connected to Galaxy Buds".to_string();
         }
 
         let Some(_frame) = encode_verb(verb) else {
@@ -179,6 +191,9 @@ mod control_socket {
 
         match verb {
             Verb::Anc(mode) => {
+                if !status.lock().await.supports_anc(mode) {
+                    return "error: this pair does not support that listening mode".to_string();
+                }
                 if commands.send(Command::SetAnc(mode)).await.is_err() {
                     return "error: spp link is gone".to_string();
                 }

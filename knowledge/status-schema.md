@@ -26,10 +26,17 @@ every other field is stale, not just silent.
 | `schema_version` | int | currently 1, gates incompatible bumps |
 | `connected` | bool | the SPP RFCOMM session, not the A2DP audio link |
 | `device_name` | string | the BlueZ alias |
-| `model_name` | string | always `"Galaxy Buds 3 Pro"` for this plugin |
+| `model` | string | kebab slug, e.g. `buds3-pro` |
+| `model_name` | string | display name, e.g. `"Galaxy Buds 3 Pro"` |
+| `anc_modes` | int[] | listening modes this pair accepts; empty hides the section |
+| `has_case` | bool | original Buds have no case battery; omitted means true |
 | `anc_mode` | int | -1 unknown, 0 off, 1 ANC, 2 ambient, 3 adaptive |
 | `left`, `right` | object | `{available, level, charging, in_case, wearing}` |
 | `case` | object | `{available, level, charging}` |
+
+An omitted `anc_modes` is the old Buds 3 Pro-only schema, so the panel
+falls back to all four modes. An explicit empty array means hide listening
+mode.
 
 # Control verbs
 
@@ -42,6 +49,7 @@ refresh
 ```
 
 `anc:transparency`, `anc:aware` and `anc:active` are accepted as aliases.
+The daemon still refuses a mode the identified pair does not support.
 `refresh` re-publishes the daemon's current in-memory status and does not
 touch the buds. The panel itself never sends it: pressing `r` reloads the
 file locally, exactly like omapods.

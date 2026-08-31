@@ -26,5 +26,5 @@ else
   echo "Enable the bar widget: omarchy plugin enable io.github.jzuijlek.omarchybuds --section right"
 fi
 
-echo "The bar icon stays hidden until Galaxy Buds 3 Pro are connected."
+echo "The bar icon stays hidden until Galaxy Buds are connected."
 echo "Keep it visible: omarchy bar set io.github.jzuijlek.omarchybuds hideWhenDisconnected false --json"

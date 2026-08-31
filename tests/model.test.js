@@ -3,7 +3,7 @@
 
 const source = Deno.readTextFileSync(new URL("../Model.js", import.meta.url))
 const Model = new Function(
-  source + "; return { parseStatus, budFrom, caseFrom, defaultBud, defaultCase, ancModeName, ancModeVerb, availableModes, levelFraction, levelText, budMeta, elideError, LEVEL_UNKNOWN, ANC_UNKNOWN, ANC_OFF, ANC_ANC, ANC_AMBIENT, ANC_ADAPTIVE, MAX_ERROR_CHARS }"
+  source + "; return { parseStatus, budFrom, caseFrom, defaultBud, defaultCase, ancModeName, ancModeVerb, availableModes, defaultAncModes, modeIsAvailable, levelFraction, levelText, budMeta, elideError, LEVEL_UNKNOWN, ANC_UNKNOWN, ANC_OFF, ANC_ANC, ANC_AMBIENT, ANC_ADAPTIVE, MAX_ERROR_CHARS }"
 )()
 
 let failures = 0
@@ -26,6 +26,8 @@ check("live left level", good.left.level, 74)
 check("live left wearing", good.left.wearing, true)
 check("live case", good.caseBattery, { level: 88, charging: false })
 check("live ancMode", good.ancMode, Model.ANC_ANC)
+check("live line without anc_modes still offers all four", good.ancModes, Model.defaultAncModes())
+check("live line without has_case still shows the case", good.hasCase, true)
 
 const fresh = Model.parseStatus('{"connected":false,"anc_mode":-1,"schema_version":1}')
 check("fresh line parses", fresh.ok, true)
@@ -63,6 +65,18 @@ check("anc verb for Ambient", Model.ancModeVerb(Model.ANC_AMBIENT), "anc:ambient
 check("anc verb for Unknown is empty", Model.ancModeVerb(Model.ANC_UNKNOWN), "")
 check("anc verb for a made-up mode is empty", Model.ancModeVerb(99), "")
 check("available modes are Off, Ambient, Adaptive, ANC", Model.availableModes(), [Model.ANC_OFF, Model.ANC_AMBIENT, Model.ANC_ADAPTIVE, Model.ANC_ANC])
+check("buds3 modes drop Ambient and Adaptive", Model.availableModes([Model.ANC_OFF, Model.ANC_ANC]), [Model.ANC_OFF, Model.ANC_ANC])
+check("an empty anc_modes list hides listening mode", Model.availableModes([]), [])
+check("modeIsAvailable rejects Adaptive on buds3", Model.modeIsAvailable([Model.ANC_OFF, Model.ANC_ANC], Model.ANC_ADAPTIVE), false)
+
+const buds3 = Model.parseStatus('{"schema_version":1,"connected":true,"model":"buds3","model_name":"Galaxy Buds 3","anc_mode":1,"anc_modes":[0,1],"has_case":true,"left":{"available":true,"level":40,"charging":false,"in_case":false,"wearing":true},"right":{"available":false},"case":{"available":false}}')
+check("buds3 line parses", buds3.ok, true)
+check("buds3 model slug", buds3.model, "buds3")
+check("buds3 published modes", buds3.ancModes, [Model.ANC_OFF, Model.ANC_ANC])
+
+const original = Model.parseStatus('{"schema_version":1,"connected":true,"model":"buds","model_name":"Galaxy Buds","anc_mode":-1,"anc_modes":[],"has_case":false}')
+check("original buds hide the case", original.hasCase, false)
+check("original buds hide listening mode", original.ancModes, [])
 
 check("an unknown level draws an empty track", Model.levelFraction(Model.LEVEL_UNKNOWN), 0)
 check("a level above 100 is clamped", Model.levelFraction(140), 1)

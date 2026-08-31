@@ -12,9 +12,10 @@ bundle, following the same shape [omapods](https://github.com/thisisgm/omarchy-p
 uses for its AirPods facts.
 
 Protocol bytes are sourced from MagicPodsCore's `src/tests/TestsSgb.cpp`,
-which is full of real Galaxy Buds 3 Pro frames, and from the published
-Samsung SPP layout in GalaxyBudsClient. This plugin reimplements those
-facts rather than vendoring either tree.
+which is full of real Galaxy Buds 3 Pro frames, from its per-model helper
+and watcher tables, and from the published Samsung SPP layout in
+GalaxyBudsClient. This plugin reimplements those facts rather than
+vendoring either tree.
 
 | Fact | Why it matters |
 |---|---|

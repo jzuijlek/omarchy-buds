@@ -2,12 +2,13 @@
 
 The background half of this plugin. omapods vendors a fork of `librepods`
 because there was no packaged library for the AirPods protocol on Linux.
-Galaxy Buds 3 Pro are in between that and Pixel Buds: the protocol lives in
+Galaxy Buds are in between that and Pixel Buds: the protocol lives in
 [MagicPodsCore](https://github.com/steam3d/MagicPodsCore) (and
 [GalaxyBudsClient](https://github.com/timschneeb/GalaxyBudsClient)), but
 those are full applications, GPL-3.0, and not a crate this daemon can depend
 on. So `galaxybudsd` reimplements the handful of SPP messages the panel
-needs, against the packets MagicPodsCore already measured on Buds 3 Pro.
+needs, against the packets and per-model tables MagicPodsCore already
+measured.
 
 Two binaries:
 
@@ -47,10 +48,10 @@ systemctl --user daemon-reload
 systemctl --user enable --now galaxybudsd.service
 ```
 
-Pair your Galaxy Buds 3 Pro first (`bluetoothctl` or the stock Omarchy
-Bluetooth panel). `galaxybudsd` looks for a paired device advertising the
-Samsung SPP UUID (or the coloured model UUID 340/341) and needs no further
-configuration; pass `--device <MAC>` to skip discovery.
+Pair your Galaxy Buds first (`bluetoothctl` or the stock Omarchy Bluetooth
+panel). `galaxybudsd` looks for a paired device advertising a Galaxy Buds
+SPP UUID or coloured model id, and needs no further configuration; pass
+`--device <MAC>` to skip discovery or to pick among several pairs.
 
 ## Running by hand
 

@@ -2,12 +2,18 @@
 //! SPP framing and the two paths that matter (state file, control socket)
 //! have exactly one definition.
 
+mod models;
 mod protocol;
 
+pub use models::{
+    identify, looks_like_galaxy_buds_name, model_from_colored_id, model_from_name, Framing, Model,
+    SppKind, DEVICE_ID_PREFIX, EOM, LEGACY_EOM, LEGACY_SOM, SOM, SPP_LEGACY, SPP_NEW, SPP_SMEP,
+    SPP_STANDARD, SPP_UUID,
+};
 pub use protocol::{
-    apply_frame, crc16_xmodem, decode_frame, encode, feed_frames, is_buds3_pro_uuids,
-    looks_like_buds3_pro_name, AncMode, Placement, MSG_EXTENDED_STATUS, MSG_NOISE_CONTROLS,
-    MSG_NOISE_CONTROLS_UPDATE, MSG_STATUS, SPP_UUID,
+    apply_frame, crc16_xmodem, decode_frame, encode, encode_for_model, feed_frames,
+    feed_frames_for_model, AncMode, Placement, MSG_EXTENDED_STATUS, MSG_NOISE_CONTROLS,
+    MSG_NOISE_CONTROLS_UPDATE, MSG_STATUS,
 };
 
 use std::env;
@@ -72,11 +78,20 @@ pub struct Status {
     pub schema_version: u32,
     pub connected: bool,
     pub device_name: String,
+    pub model: Model,
     pub model_name: String,
+    #[serde(default)]
+    pub anc_modes: Vec<i32>,
+    #[serde(default = "default_has_case")]
+    pub has_case: bool,
     pub anc_mode: i32,
     pub left: BudStatus,
     pub right: BudStatus,
     pub case: CaseStatus,
+}
+
+fn default_has_case() -> bool {
+    true
 }
 
 impl Default for Status {
@@ -85,7 +100,10 @@ impl Default for Status {
             schema_version: SCHEMA_VERSION,
             connected: false,
             device_name: String::new(),
+            model: Model::Unknown,
             model_name: String::new(),
+            anc_modes: Vec::new(),
+            has_case: true,
             anc_mode: anc::UNKNOWN,
             left: BudStatus::unknown(),
             right: BudStatus::unknown(),
@@ -95,6 +113,17 @@ impl Default for Status {
 }
 
 impl Status {
+    pub fn apply_model(&mut self, model: Model) {
+        self.model = model;
+        self.model_name = model.display_name().to_string();
+        self.anc_modes = model.anc_modes().to_vec();
+        self.has_case = model.has_case_battery();
+    }
+
+    pub fn supports_anc(&self, mode: i32) -> bool {
+        self.anc_modes.contains(&mode)
+    }
+
     /// One line of compact JSON, the whole wire format. `Model.js` parses
     /// this by key, not by position, so field order here is not load-bearing.
     pub fn render(&self) -> String {
@@ -169,7 +198,10 @@ mod test {
         let status = Status {
             connected: true,
             device_name: "Jonathan's Buds3 Pro".into(),
+            model: Model::Buds3Pro,
             model_name: "Galaxy Buds 3 Pro".into(),
+            anc_modes: Model::Buds3Pro.anc_modes().to_vec(),
+            has_case: true,
             anc_mode: anc::AMBIENT,
             left: BudStatus {
                 available: true,

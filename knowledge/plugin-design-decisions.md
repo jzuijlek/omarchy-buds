@@ -22,11 +22,12 @@ Same division omapods drew for AirPods:
 # Why this is not omarchpods
 
 [omarchpods](https://github.com/tomycostantino/omarchpods) is a MagicPodsCore
-fork with a Python TUI. It lists Galaxy Buds 3 Pro, has only been tested with
-AirPods, and integrates as a Waybar module plus a Hyprland bind. Wrapping its
-WebSocket would pull connect/disconnect, codec switching and a TUI the stock
-Omarchy panels already cover. This plugin talks SPP itself and draws in the
-bar, the way omapods and omarchy-pixelbuds do.
+fork with a Python TUI. It lists the Galaxy Buds line, has only been tested
+with AirPods, and integrates as a Waybar module plus a Hyprland bind.
+Wrapping its WebSocket would pull connect/disconnect, codec switching and a
+TUI the stock Omarchy panels already cover. This plugin talks SPP itself and
+draws in the bar, the way omapods and omarchy-pixelbuds do. The model table,
+SPP UUIDs and listening-mode sets are the same facts MagicPodsCore uses.
 
 # Rows this plugin does not draw, on purpose
 

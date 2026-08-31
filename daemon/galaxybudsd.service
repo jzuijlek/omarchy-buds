@@ -1,5 +1,5 @@
 [Unit]
-Description=galaxybudsd Galaxy Buds 3 Pro daemon
+Description=galaxybudsd Galaxy Buds daemon
 # The SPP RFCOMM link needs BlueZ and a session bus, both of which arrive with the graphical session.
 After=graphical-session.target
 PartOf=graphical-session.target

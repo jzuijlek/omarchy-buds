@@ -1,0 +1,31 @@
+#!/bin/bash
+# omarchy plugin add only clones files, so this is the rest of the install.
+
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")" && pwd)
+daemon="$root/daemon"
+
+omarchy pkg add rust dbus pkgconf
+
+cargo build --release --manifest-path "$daemon/Cargo.toml"
+install -Dm755 "$daemon/target/release/galaxybudsd" "$HOME/.local/bin/galaxybudsd"
+install -Dm755 "$daemon/target/release/galaxybudsctl" "$HOME/.local/bin/galaxybudsctl"
+install -Dm644 "$daemon/galaxybudsd.service" "$HOME/.config/systemd/user/galaxybudsd.service"
+systemctl --user daemon-reload
+systemctl --user enable galaxybudsd.service
+# enable --now would leave an already-running daemon on the old binary after an update.
+systemctl --user restart galaxybudsd.service
+
+echo "galaxybudsd is running."
+
+# A local drop or symlink is discovered disabled; git `plugin add --enable`
+# already did this. Enable is what actually puts the widget on the bar.
+if omarchy plugin enable io.github.jzuijlek.omarchybuds --section right; then
+  echo "The bar widget is enabled on the right."
+else
+  echo "Enable the bar widget: omarchy plugin enable io.github.jzuijlek.omarchybuds --section right"
+fi
+
+echo "The bar icon stays hidden until Galaxy Buds 3 Pro are connected."
+echo "Keep it visible: omarchy bar set io.github.jzuijlek.omarchybuds hideWhenDisconnected false --json"

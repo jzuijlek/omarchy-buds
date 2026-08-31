@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.jzuijlek.omarchybuds",
+  "name": "Galaxy Buds 3 Pro",
+  "version": "0.1.0",
+  "author": "Jonathan van Zuijlekom",
+  "license": "MIT",
+  "description": "Galaxy Buds 3 Pro in the Omarchy bar: per-bud and case battery, Ambient/Adaptive/ANC mode and wear state.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Galaxy Buds 3 Pro",
+    "description": "Battery for each bud and the case, plus the listening modes the Wearable app keeps on the phone.",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "hideWhenDisconnected": true,
+      "ctlPath": ""
+    },
+    "schema": [
+      {
+        "key": "hideWhenDisconnected",
+        "type": "boolean",
+        "label": "Hide the icon when no Galaxy Buds are connected",
+        "defaultValue": true
+      },
+      {
+        "key": "ctlPath",
+        "type": "path",
+        "label": "Path to galaxybudsctl",
+        "description": "Leave empty to find galaxybudsctl on PATH.",
+        "defaultValue": ""
+      }
+    ]
+  }
+}

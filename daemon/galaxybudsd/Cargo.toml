@@ -1,0 +1,21 @@
+[package]
+name = "galaxybudsd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Background daemon that talks Samsung SPP to Galaxy Buds 3 Pro and publishes status.json for the Omarchy panel"
+
+[[bin]]
+name = "galaxybudsd"
+path = "src/main.rs"
+
+[dependencies]
+galaxybuds-common = { path = "../galaxybuds-common" }
+anyhow = "1"
+bluer = { version = "0.17", features = ["bluetoothd", "rfcomm"] }
+clap = { version = "4", features = ["derive"] }
+futures = "0.3"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

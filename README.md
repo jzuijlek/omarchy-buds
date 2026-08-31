@@ -1,0 +1,167 @@
+# Galaxy Buds 3 Pro for Omarchy
+
+Battery for each bud and the case, the listening modes, and wear state, drawn
+in Omarchy's own panel idiom.
+
+<p align="center">
+  <img src="preview.png" alt="The Galaxy Buds 3 Pro panel open in the Omarchy bar" width="380">
+</p>
+
+Follows the shape of [omarchy-pods](https://github.com/thisisgm/omarchy-pods),
+the AirPods panel for Omarchy, adapted to what Galaxy Buds 3 Pro actually
+expose over Samsung's SPP channel. The protocol facts come from
+[MagicPodsCore](https://github.com/steam3d/MagicPodsCore) (the backend of
+[omarchpods](https://github.com/tomycostantino/omarchpods)), reimplemented
+rather than wrapped: omarchpods is a TUI, not a bar widget, and has only been
+tested with AirPods.
+
+## What it shows
+
+- **Battery** for the left bud, the right bud and the case, each with a
+  charging hint and, for the buds, whether they are in the case or in-ear.
+  Nothing else on a Linux box knows these numbers: this comes from the SPP
+  RFCOMM channel, not `org.bluez.Battery1`.
+- **Listening mode** — Off, Ambient, Adaptive or Noise Cancellation. All four
+  are present on Buds 3 Pro; plain Buds 3 drop Ambient and Adaptive, which is
+  why this plugin is the Pro.
+
+## Deliberately absent
+
+- **Volume and output device** live in the stock Audio panel.
+- **Connect, disconnect and forget** live in the stock Bluetooth panel, and
+  in `omarchy bluetooth device`.
+- **Voice Detect, Siren Detect, EQ, 360 Audio, Blade Lights, pinch mapping**
+  are real Wearable-app settings this daemon does not speak. See
+  [knowledge/plugin-design-decisions.md](knowledge/plugin-design-decisions.md).
+
+## Requirements
+
+- **The daemon in [`daemon/`](daemon), built and running.** See
+  [daemon/README.md](daemon/README.md).
+- Galaxy Buds 3 Pro paired to the machine through the usual Bluetooth flow.
+
+## How it works
+
+The plugin does not poll. The daemon writes its status to
+`$XDG_STATE_HOME/galaxybuds/status.json` whenever that status changes, and
+removes the file when it stops. The panel watches it with a `FileView`, so an
+idle desktop runs no processes at all on its behalf. `galaxybudsctl` is
+spawned only when you actually change something, over a control socket at
+`$XDG_RUNTIME_DIR/galaxybuds.sock`.
+
+The plugin never talks to Bluetooth itself. If `galaxybudsctl` is missing or
+the daemon is not running, the panel says so in one line instead of drawing
+an empty surface.
+
+## Install
+
+```
+omarchy plugin add https://github.com/jzuijlek/omarchy-buds --enable
+~/.config/omarchy/plugins/io.github.jzuijlek.omarchybuds/setup
+```
+
+`--enable` already places the widget on the right of the bar. A local copy
+or symlink (without `plugin add`) is discovered disabled, so enable it after
+`setup`:
+
+```
+omarchy plugin enable io.github.jzuijlek.omarchybuds --section right
+```
+
+`omarchy bar move` only works once the widget is already on the bar.
+
+`setup` installs `rust`, `dbus` and `pkgconf` if they are missing, builds the
+daemon into `~/.local`, and enables `galaxybudsd.service`. The icon stays
+hidden until the buds are connected (`hideWhenDisconnected`). To keep it
+visible:
+
+```
+omarchy bar set io.github.jzuijlek.omarchybuds hideWhenDisconnected false --json
+```
+
+To build the daemon by hand instead of running `setup`:
+
+```
+omarchy pkg add rust dbus pkgconf
+cd ~/.config/omarchy/plugins/io.github.jzuijlek.omarchybuds/daemon
+cargo build --release
+install -Dm755 target/release/galaxybudsd "$HOME/.local/bin/galaxybudsd"
+install -Dm755 target/release/galaxybudsctl "$HOME/.local/bin/galaxybudsctl"
+install -Dm644 galaxybudsd.service "$HOME/.config/systemd/user/galaxybudsd.service"
+systemctl --user daemon-reload
+systemctl --user enable galaxybudsd.service
+systemctl --user restart galaxybudsd.service
+```
+
+`~/.local` is the prefix the unit expects, because it runs
+`%h/.local/bin/galaxybudsd`, and Omarchy already puts `~/.local/bin` on
+`PATH`, which is where the panel finds `galaxybudsctl`. The unit is bound to
+`graphical-session.target`, so the daemon comes back after a reboot.
+
+## Remove
+
+```
+systemctl --user disable --now galaxybudsd.service
+rm -f ~/.local/bin/galaxybudsd ~/.local/bin/galaxybudsctl ~/.config/systemd/user/galaxybudsd.service
+rm -rf ~/.local/state/galaxybuds
+omarchy plugin remove io.github.jzuijlek.omarchybuds
+```
+
+## Keyboard
+
+| Key | Action |
+|---|---|
+| `j` / `k`, `↓` / `↑` | move between rows |
+| `enter` / `space` | activate the current row |
+| `o` | Off |
+| `t` | Ambient |
+| `a` | Adaptive |
+| `n` | Noise Cancellation |
+| `r` | refresh |
+| `tab` | move to the next panel |
+| `esc` | close |
+
+Left click opens the panel. Right click cycles the listening mode without
+opening anything.
+
+## Settings
+
+| Setting | Default | Notes |
+|---|---|---|
+| Hide when disconnected | on | Leaves the bar entirely rather than sitting there with nothing to say. |
+| Path to galaxybudsctl | empty | Leave empty to find it on `PATH`. |
+
+## Tests
+
+`Model.js` holds the parsing and formatting, with no QML imports, so it runs
+outside the shell:
+
+```
+deno run --allow-read tests/model.test.js
+```
+
+`daemon/` has its own unit tests, including MagicPodsCore's Buds 3 Pro packet
+vectors:
+
+```
+cd daemon && cargo test --workspace
+```
+
+## Credits
+
+The hard part is not this panel. It is the Samsung SPP reverse-engineering in
+[MagicPodsCore](https://github.com/steam3d/MagicPodsCore) by **Aleksandr
+Maslov** and **Andrei Litvintsev**, and independently in
+[GalaxyBudsClient](https://github.com/timschneeb/GalaxyBudsClient) by **Tim
+Schneeberger**. `galaxybudsd` is a thin SPP client written against packets
+those projects already measured.
+
+[omarchpods](https://github.com/tomycostantino/omarchpods) is Tomas
+Costantino's MagicPodsCore TUI for Omarchy. This plugin does not wrap it;
+see [knowledge/plugin-design-decisions.md](knowledge/plugin-design-decisions.md)
+for why.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Galaxy Buds is a trademark of Samsung
+Electronics, which does not sponsor or endorse this plugin.

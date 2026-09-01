@@ -13,9 +13,11 @@ measured.
 Two binaries:
 
 - **`galaxybudsd`** — connects to the Samsung SPP RFCOMM channel, reads
-  battery, case-placement and ANC updates, and publishes them as one line of
-  JSON to `$XDG_STATE_HOME/galaxybuds/status.json` on every change. Also
-  opens a control socket at `$XDG_RUNTIME_DIR/galaxybuds.sock`.
+  battery, case-placement, ANC, 360 Audio and Quick connect updates, and
+  publishes them as one line of JSON to
+  `$XDG_STATE_HOME/galaxybuds/status.json` on every change. Also opens a
+  control socket at `$XDG_RUNTIME_DIR/galaxybuds.sock`, and refreshes the
+  host codec list from `pactl` on a slow tick.
 - **`galaxybudsctl`** — sends one verb to that socket and prints the reply.
   This is what the panel's `Service.qml` spawns for every control.
 
@@ -64,13 +66,15 @@ galaxybudsctl anc:ambient
 galaxybudsctl anc:anc
 galaxybudsctl anc:adaptive
 galaxybudsctl anc:off
+galaxybudsctl spatial:on
+galaxybudsctl seamless:off
+galaxybudsctl codec:a2dp-sink
 galaxybudsctl refresh
 ```
 
 ## What is not here
 
-Voice Detect, Siren Detect, Adaptive ANC intensity, EQ, 360 Audio, Blade
-Lights and pinch mapping are real Wearable-app settings. MagicPodsCore does
-not speak them for Galaxy Buds, and none has a row in this panel. Same
-reasoning as omapods' mic-mode omission: a bar widget is not the place to
-reproduce the whole companion app.
+Voice Detect, Siren Detect, Adaptive ANC intensity, EQ, Blade Lights and
+pinch mapping are real Wearable-app settings this daemon does not speak.
+360 Audio and Quick connect are SPP flags with measured packets; they are
+hidden when the model table has no offset. Codec is host PipeWire, not SPP.

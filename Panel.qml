@@ -43,10 +43,20 @@ Panel {
   readonly property var modes: buds.ancModes || []
 
   // Rebuilt whenever a section appears, so j and k never land on a hidden control.
+  readonly property bool hasSpatial: buds.spatial === true || buds.spatial === false
+  readonly property bool hasSeamless: buds.seamless === true || buds.seamless === false
+  readonly property var codecOptions: (buds.codec && buds.codec.options) ? buds.codec.options : []
+  readonly property bool hasCodec: buds.hasBuds && codecOptions.length > 1
+
   readonly property var cursorRows: {
     var rows = []
     if (!buds.hasBuds) return rows
     for (var i = 0; i < modes.length; i++) rows.push("mode:" + modes[i])
+    if (hasSpatial) rows.push("spatial")
+    if (hasSeamless) rows.push("seamless")
+    if (hasCodec) {
+      for (var c = 0; c < codecOptions.length; c++) rows.push("codec:" + codecOptions[c].value)
+    }
     return rows
   }
 
@@ -67,6 +77,9 @@ Panel {
   function activateCursor() {
     var name = cursorRow
     if (name.indexOf("mode:") === 0) buds.setAncMode(parseInt(name.substring(5), 10))
+    else if (name === "spatial") buds.setSpatial(!buds.spatial)
+    else if (name === "seamless") buds.setSeamless(!buds.seamless)
+    else if (name.indexOf("codec:") === 0) buds.setCodec(name.substring(6))
   }
 
   function focusRow(name) {
@@ -130,7 +143,7 @@ Panel {
     open: root.opened
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(520))
+    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(620))
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -150,6 +163,8 @@ Panel {
         else if (key === "n") buds.setAncMode(Model.ANC_ANC)
         else if (key === "t") buds.setAncMode(Model.ANC_AMBIENT)
         else if (key === "a") buds.setAncMode(Model.ANC_ADAPTIVE)
+        else if (key === "s" && root.hasSpatial) buds.setSpatial(!buds.spatial)
+        else if (key === "q" && root.hasSeamless) buds.setSeamless(!buds.seamless)
       }
 
       Flickable {
@@ -171,7 +186,7 @@ Panel {
           PanelHero {
             id: hero
             width: parent.width
-            title: buds.modelName !== "" ? buds.modelName : (buds.deviceName !== "" ? buds.deviceName : "Galaxy Buds")
+            title: buds.deviceName !== "" ? buds.deviceName : (buds.modelName !== "" ? buds.modelName : "Galaxy Buds")
             meta: buds.hasBuds ? root.heroPhraseText
               : buds.schemaUnsupported ? "Unsupported status schema"
               : buds.daemonReachable ? "Not connected"
@@ -250,6 +265,79 @@ Panel {
                   required property var modelData
                   width: parent.width
                   mode: modelData
+                }
+              }
+            }
+          }
+
+          PanelSeparator {
+            visible: buds.hasBuds && (root.hasSpatial || root.hasSeamless)
+            foreground: root.foreground
+          }
+
+          Column {
+            visible: buds.hasBuds && (root.hasSpatial || root.hasSeamless)
+            width: parent.width
+            spacing: Style.space(10)
+
+            PanelSectionHeader {
+              text: "SETTINGS"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Column {
+              width: parent.width
+              spacing: Style.space(6)
+
+              ToggleRow {
+                visible: root.hasSpatial
+                width: parent.width
+                rowName: "spatial"
+                label: "360 Audio"
+                checked: buds.spatial === true
+                onActivated: buds.setSpatial(!buds.spatial)
+              }
+
+              ToggleRow {
+                visible: root.hasSeamless
+                width: parent.width
+                rowName: "seamless"
+                label: "Quick connect"
+                checked: buds.seamless === true
+                onActivated: buds.setSeamless(!buds.seamless)
+              }
+            }
+          }
+
+          PanelSeparator {
+            visible: root.hasCodec
+            foreground: root.foreground
+          }
+
+          Column {
+            visible: root.hasCodec
+            width: parent.width
+            spacing: Style.space(10)
+
+            PanelSectionHeader {
+              text: "CODEC" + (buds.codec && buds.codec.codec
+                ? " · " + (buds.codec.mode === "headset" ? "Headset " : "") + buds.codec.codec
+                : "")
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Column {
+              width: parent.width
+              spacing: Style.space(6)
+
+              Repeater {
+                model: root.codecOptions
+                CodecRow {
+                  required property var modelData
+                  width: parent.width
+                  profile: modelData
                 }
               }
             }
@@ -402,6 +490,104 @@ Panel {
         font.family: root.fontFamily
         font.pixelSize: Style.font.icon
         opacity: modeRow.selected ? 1.0 : 0.0
+      }
+    }
+  }
+
+  component ToggleRow: CursorSurface {
+    id: toggleRow
+    property string rowName: ""
+    property string label: ""
+    property bool checked: false
+    signal activated()
+
+    hasCursor: root.rowHasCursor(rowName)
+    foreground: root.foreground
+    implicitHeight: toggleLabel.implicitHeight + Style.spacing.rowPaddingX
+
+    MouseArea {
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onEntered: root.focusRow(toggleRow.rowName)
+      onClicked: toggleRow.activated()
+    }
+
+    RowLayout {
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(10)
+      spacing: Style.space(8)
+
+      Text {
+        id: toggleLabel
+        Layout.fillWidth: true
+        text: toggleRow.label
+        color: root.foreground
+        opacity: toggleRow.checked ? 1.0 : 0.75
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+        elide: Text.ElideRight
+      }
+
+      Text {
+        Layout.alignment: Qt.AlignVCenter
+        text: Model.GLYPH_CHECK
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.icon
+        opacity: toggleRow.checked ? 1.0 : 0.0
+      }
+    }
+  }
+
+  component CodecRow: CursorSurface {
+    id: codecRow
+    property var profile: ({ value: "", label: "" })
+
+    readonly property string rowName: "codec:" + String(profile.value || "")
+    readonly property bool selected: buds.codecActive === profile.value
+
+    hasCursor: root.rowHasCursor(rowName)
+    foreground: root.foreground
+    implicitHeight: codecLabel.implicitHeight + Style.spacing.rowPaddingX
+
+    MouseArea {
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onEntered: root.focusRow(codecRow.rowName)
+      onClicked: buds.setCodec(codecRow.profile.value)
+    }
+
+    RowLayout {
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(10)
+      spacing: Style.space(8)
+
+      Text {
+        id: codecLabel
+        Layout.fillWidth: true
+        text: codecRow.profile.label || codecRow.profile.value
+        color: root.foreground
+        opacity: codecRow.selected ? 1.0 : 0.75
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+        elide: Text.ElideRight
+      }
+
+      Text {
+        Layout.alignment: Qt.AlignVCenter
+        text: Model.GLYPH_CHECK
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.icon
+        opacity: codecRow.selected ? 1.0 : 0.0
       }
     }
   }

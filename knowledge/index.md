@@ -14,8 +14,11 @@ uses for its AirPods facts.
 Protocol bytes are sourced from MagicPodsCore's `src/tests/TestsSgb.cpp`,
 which is full of real Galaxy Buds 3 Pro frames, from its per-model helper
 and watcher tables, and from the published Samsung SPP layout in
-GalaxyBudsClient. This plugin reimplements those facts rather than
-vendoring either tree.
+GalaxyBudsClient. 360 Audio and Quick connect message ids and offsets
+were reimplemented from the same SPP layout, independently of the
+MIT-licensed galaxy-buds-control helper that first showed them in an
+Omarchy panel. This plugin reimplements those facts rather than vendoring
+any of those trees.
 
 | Fact | Why it matters |
 |---|---|

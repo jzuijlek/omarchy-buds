@@ -47,9 +47,9 @@ CRC-16/XMODEM, poly 0x1021, covers msgid and payload, stored little-endian.
 | Id | Name | What we take |
 |---|---|---|
 | 96 | STATUS_UPDATED | battery left [1], right [2], case [6], charging [7] (Buds 2+), wear [5] |
-| 97 | EXTENDED_STATUS_UPDATED | battery left [2], right [3], case [7], wear [6], ANC [12], charging per model |
+| 97 | EXTENDED_STATUS_UPDATED | battery left [2], right [3], case [7], wear [6], ANC [12], charging per model, 360 Audio and Quick connect per model |
 | 119 | NOISE_CONTROLS_UPDATE | ANC at [0] |
-| 66 | ACK | ANC at [1] if [0] is 120 |
+| 66 | ACK | ANC at [1] if [0] is 120; 360 Audio at [1] if [0] is 124; Quick connect at [1] if [0] is 175 |
 
 Wear is nibble-packed on everything except the original Buds: high nibble
 left, low nibble right. 1 wearing, 2 idle, 3 in case, 4 closed case.
@@ -68,7 +68,17 @@ EXTENDED_STATUS charging offsets, from MagicPodsCore's BatteryWatcher:
 | Buds 3 / 3 Pro / 3 FE / 4 / 4 Pro | 42 | |
 | Buds+, Live, Pro | none in this frame | |
 
-# Message this daemon writes
+EXTENDED_STATUS optional flags, firmware-gated, omitted (hidden) when the
+model has no offset:
+
+| Field | Models | Offset | Min revision | On-wire |
+|---|---|---|---|---|
+| 360 Audio | Live, Pro, 2, 2 Pro, FE, 3, 3 Pro | 24 / 28 / 35 | per model | 1 = on |
+| Quick connect | + (fw 11+), Live through 3 FE | 21 on +, else 19 | per model | 0 = on |
+
+Buds 4 / 4 Pro / unknown hide both rather than guess.
+
+# Messages this daemon writes
 
 Id 120, `NOISE_CONTROLS`, payload one byte: Off=0, ANC=1, Ambient=2,
 Adaptive=3. Those are Samsung's values, unrenumbered. The daemon refuses a
@@ -81,10 +91,15 @@ mode the identified pair does not list:
 | Buds 3 Pro, 4, 4 Pro | Off, Ambient, Adaptive, ANC |
 | original, +, Live | none (Live's ANC switch failed to round-trip in MagicPodsCore) |
 
+Id 124, `SET_SPATIAL_AUDIO`, payload one byte: 1 on, 0 off.
+
+Id 175, `SET_SEAMLESS_CONNECTION`, payload one byte, inverted: 0 on, 1 off.
+
 # Credits
 
 The reverse-engineering is not this daemon's. MagicPodsCore (Aleksandr
 Maslov, Andrei Litvintsev) measured the frames this crate tests against
 and tabulated the per-model offsets. GalaxyBudsClient (Tim Schneeberger)
-documented the same SPP layout independently. Neither tree is vendored
-here.
+documented the same SPP layout independently. 360 Audio and Quick connect
+offsets follow the table in galaxy-buds-control (MIT). None of those
+trees is vendored here.

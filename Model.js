@@ -45,7 +45,38 @@ function defaultStatus() {
     hasCase: true,
     left: defaultBud(),
     right: defaultBud(),
-    caseBattery: defaultCase()
+    caseBattery: defaultCase(),
+    spatial: null,
+    seamless: null,
+    codec: null
+  }
+}
+
+function optionalBool(value) {
+  if (value === true) return true
+  if (value === false) return false
+  return null
+}
+
+function codecFrom(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var options = []
+  if (Array.isArray(raw.options)) {
+    for (var i = 0; i < raw.options.length; i++) {
+      var option = raw.options[i]
+      if (!option || typeof option !== "object") continue
+      var value = String(option.value || "")
+      var label = String(option.label || value)
+      if (value === "") continue
+      options.push({ value: value, label: label })
+    }
+  }
+  return {
+    card: String(raw.card || ""),
+    active: String(raw.active || ""),
+    codec: String(raw.codec || ""),
+    mode: String(raw.mode || ""),
+    options: options
   }
 }
 
@@ -122,6 +153,9 @@ function parseStatus(raw) {
   status.left = budFrom(parsed.left)
   status.right = budFrom(parsed.right)
   status.caseBattery = caseFrom(parsed["case"])
+  status.spatial = optionalBool(parsed.spatial)
+  status.seamless = optionalBool(parsed.seamless)
+  status.codec = codecFrom(parsed.codec)
   return status
 }
 

@@ -33,6 +33,9 @@ every other field is stale, not just silent.
 | `anc_mode` | int | -1 unknown, 0 off, 1 ANC, 2 ambient, 3 adaptive |
 | `left`, `right` | object | `{available, level, charging, in_case, wearing}` |
 | `case` | object | `{available, level, charging}` |
+| `spatial` | bool | 360 Audio; omitted hides the row |
+| `seamless` | bool | Quick connect; omitted hides the row |
+| `codec` | object | PipeWire card `{card, active, codec, mode, options}`; omitted or one option hides the row |
 
 An omitted `anc_modes` is the old Buds 3 Pro-only schema, so the panel
 falls back to all four modes. An explicit empty array means hide listening
@@ -45,11 +48,20 @@ answered with one line back (`ok` or `error: ...`):
 
 ```
 anc:off  anc:ambient  anc:adaptive  anc:anc
+spatial:on  spatial:off
+seamless:on  seamless:off
+codec:a2dp-sink  codec:a2dp-sink-sbc
 refresh
 ```
 
 `anc:transparency`, `anc:aware` and `anc:active` are accepted as aliases.
 The daemon still refuses a mode the identified pair does not support.
+`spatial` and `seamless` are refused when the model has no offset.
+`codec:` is a PipeWire card profile, not an SPP frame: the daemon runs
+`pactl set-card-profile` and refreshes the `codec` object. The generic
+`a2dp-sink` profile is labeled Auto unless PipeWire names a codec in its
+description, which is how AAC shows up on this pair: there is no
+`a2dp-sink-aac` profile to pin.
 `refresh` re-publishes the daemon's current in-memory status and does not
 touch the buds. The panel itself never sends it: pressing `r` reloads the
 file locally, exactly like omapods.

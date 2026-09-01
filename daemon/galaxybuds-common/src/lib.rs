@@ -2,9 +2,11 @@
 //! SPP framing and the two paths that matter (state file, control socket)
 //! have exactly one definition.
 
+mod codec;
 mod models;
 mod protocol;
 
+pub use codec::{card_name, read_codecs, CodecOption, CodecStatus};
 pub use models::{
     identify, looks_like_galaxy_buds_name, model_from_colored_id, model_from_name, Framing, Model,
     SppKind, DEVICE_ID_PREFIX, EOM, LEGACY_EOM, LEGACY_SOM, SOM, SPP_LEGACY, SPP_NEW, SPP_SMEP,
@@ -13,7 +15,7 @@ pub use models::{
 pub use protocol::{
     apply_frame, crc16_xmodem, decode_frame, encode, encode_for_model, feed_frames,
     feed_frames_for_model, AncMode, Placement, MSG_EXTENDED_STATUS, MSG_NOISE_CONTROLS,
-    MSG_NOISE_CONTROLS_UPDATE, MSG_STATUS,
+    MSG_NOISE_CONTROLS_UPDATE, MSG_SET_SEAMLESS_CONNECTION, MSG_SET_SPATIAL_AUDIO, MSG_STATUS,
 };
 
 use std::env;
@@ -88,6 +90,15 @@ pub struct Status {
     pub left: BudStatus,
     pub right: BudStatus,
     pub case: CaseStatus,
+    /// 360 Audio. Omitted when this pair has no measured offset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spatial: Option<bool>,
+    /// Seamless Connection (Quick connect). Omitted when unreported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seamless: Option<bool>,
+    /// PipeWire A2DP/headset profiles for this pair's card. Omitted without pactl.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec: Option<CodecStatus>,
 }
 
 fn default_has_case() -> bool {
@@ -108,6 +119,9 @@ impl Default for Status {
             left: BudStatus::unknown(),
             right: BudStatus::unknown(),
             case: CaseStatus::unknown(),
+            spatial: None,
+            seamless: None,
+            codec: None,
         }
     }
 }
@@ -118,6 +132,12 @@ impl Status {
         self.model_name = model.display_name().to_string();
         self.anc_modes = model.anc_modes().to_vec();
         self.has_case = model.has_case_battery();
+        if !model.has_spatial() {
+            self.spatial = None;
+        }
+        if !model.has_seamless() {
+            self.seamless = None;
+        }
     }
 
     pub fn supports_anc(&self, mode: i32) -> bool {
@@ -154,9 +174,12 @@ pub fn socket_path() -> Option<PathBuf> {
 }
 
 /// A verb sent over the control socket, one line, newline-terminated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verb {
     Anc(i32),
+    Spatial(bool),
+    Seamless(bool),
+    Codec(String),
     Refresh,
 }
 
@@ -178,14 +201,33 @@ pub fn parse_verb(raw: &str) -> Result<Verb, String> {
             "adaptive" => Ok(Verb::Anc(anc::ADAPTIVE)),
             other => Err(format!("unknown anc mode: {other:?}")),
         },
+        "spatial" => parse_on_off(payload).map(Verb::Spatial),
+        "seamless" => parse_on_off(payload).map(Verb::Seamless),
+        "codec" => {
+            if payload.is_empty() {
+                Err("malformed verb (expected \"codec:<profile>\"): empty profile".into())
+            } else {
+                Ok(Verb::Codec(payload.to_string()))
+            }
+        }
         other => Err(format!("unknown verb: {other:?}")),
+    }
+}
+
+fn parse_on_off(payload: &str) -> Result<bool, String> {
+    match payload {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        other => Err(format!("unknown on/off value: {other:?}")),
     }
 }
 
 pub fn encode_verb(verb: Verb) -> Option<Vec<u8>> {
     match verb {
         Verb::Anc(mode) => AncMode::from_wire(mode).map(|m| encode(MSG_NOISE_CONTROLS, &[m as u8])),
-        Verb::Refresh => None,
+        Verb::Spatial(on) => Some(encode(MSG_SET_SPATIAL_AUDIO, &[u8::from(on)])),
+        Verb::Seamless(on) => Some(encode(MSG_SET_SEAMLESS_CONNECTION, &[u8::from(!on)])),
+        Verb::Codec(_) | Verb::Refresh => None,
     }
 }
 
@@ -221,16 +263,56 @@ mod test {
     #[test]
     fn parses_anc_verbs() {
         assert_eq!(parse_verb("anc:off").unwrap(), Verb::Anc(anc::OFF));
-        assert_eq!(parse_verb("anc:adaptive").unwrap(), Verb::Anc(anc::ADAPTIVE));
+        assert_eq!(
+            parse_verb("anc:adaptive").unwrap(),
+            Verb::Anc(anc::ADAPTIVE)
+        );
         assert_eq!(parse_verb("anc:ambient").unwrap(), Verb::Anc(anc::AMBIENT));
         assert_eq!(parse_verb("anc:anc").unwrap(), Verb::Anc(anc::ANC));
-        assert_eq!(parse_verb("anc:transparency").unwrap(), Verb::Anc(anc::AMBIENT));
+        assert_eq!(
+            parse_verb("anc:transparency").unwrap(),
+            Verb::Anc(anc::AMBIENT)
+        );
         assert!(parse_verb("anc:sideways").is_err());
     }
 
     #[test]
     fn parses_refresh_with_no_payload() {
         assert_eq!(parse_verb("refresh").unwrap(), Verb::Refresh);
+    }
+
+    #[test]
+    fn parses_spatial_seamless_and_codec_verbs() {
+        assert_eq!(parse_verb("spatial:on").unwrap(), Verb::Spatial(true));
+        assert_eq!(parse_verb("spatial:off").unwrap(), Verb::Spatial(false));
+        assert_eq!(parse_verb("seamless:on").unwrap(), Verb::Seamless(true));
+        assert_eq!(
+            parse_verb("codec:a2dp-sink-sbc").unwrap(),
+            Verb::Codec("a2dp-sink-sbc".into())
+        );
+        assert!(parse_verb("spatial:sideways").is_err());
+        assert!(parse_verb("codec:").is_err());
+    }
+
+    #[test]
+    fn omitted_spatial_and_codec_stay_off_the_wire() {
+        let line = Status::default().render();
+        assert!(!line.contains("spatial"));
+        assert!(!line.contains("seamless"));
+        assert!(!line.contains("codec"));
+        let back: Status = serde_json::from_str(&line).unwrap();
+        assert_eq!(back.spatial, None);
+        assert_eq!(back.codec, None);
+    }
+
+    #[test]
+    fn encode_verb_inverts_seamless() {
+        let frame = encode_verb(Verb::Seamless(true)).unwrap();
+        let decoded = decode_frame(&frame).unwrap();
+        assert_eq!(decoded.msg_id, MSG_SET_SEAMLESS_CONNECTION);
+        assert_eq!(decoded.payload, vec![0]);
+        let off = decode_frame(&encode_verb(Verb::Spatial(false)).unwrap()).unwrap();
+        assert_eq!(off.payload, vec![0]);
     }
 
     #[test]

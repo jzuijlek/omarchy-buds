@@ -19,6 +19,8 @@ pub const MSG_STATUS: u8 = 96;
 pub const MSG_EXTENDED_STATUS: u8 = 97;
 pub const MSG_NOISE_CONTROLS_UPDATE: u8 = 119;
 pub const MSG_NOISE_CONTROLS: u8 = 120;
+pub const MSG_SET_SPATIAL_AUDIO: u8 = 124;
+pub const MSG_SET_SEAMLESS_CONNECTION: u8 = 175;
 pub const MSG_ACK: u8 = 66;
 
 #[repr(u8)]
@@ -406,7 +408,44 @@ fn apply_extended_status(status: &mut Status, payload: &[u8]) -> bool {
         }
     }
 
+    let revision = payload[0];
+    changed |= apply_optional_flag(
+        &mut status.spatial,
+        status.model.has_spatial(),
+        optional_byte(payload, status.model.spatial_offset(revision)).map(|b| b == 1),
+    );
+    changed |= apply_optional_flag(
+        &mut status.seamless,
+        status.model.has_seamless(),
+        optional_byte(payload, status.model.seamless_offset(revision)).map(|b| b == 0),
+    );
+
     changed
+}
+
+fn optional_byte(payload: &[u8], offset: Option<usize>) -> Option<u8> {
+    payload.get(offset?).copied()
+}
+
+/// Merge a firmware-gated bool into status. `reported` is None when this
+/// frame is too short or the revision is too old; that leaves the last
+/// value. A model with no offset clears the field so the panel hides it.
+fn apply_optional_flag(slot: &mut Option<bool>, supported: bool, reported: Option<bool>) -> bool {
+    if !supported {
+        if slot.is_some() {
+            *slot = None;
+            return true;
+        }
+        return false;
+    }
+    let Some(value) = reported else {
+        return false;
+    };
+    if *slot == Some(value) {
+        return false;
+    }
+    *slot = Some(value);
+    true
 }
 
 fn apply_status(status: &mut Status, payload: &[u8]) -> bool {
@@ -465,10 +504,27 @@ fn apply_noise_update(status: &mut Status, payload: &[u8]) -> bool {
 }
 
 fn apply_ack(status: &mut Status, payload: &[u8]) -> bool {
-    if payload.len() <= 1 || payload[0] != MSG_NOISE_CONTROLS {
+    // Sample: msgid 66, payload [120, 1] is ACK of NOISE_CONTROLS = ANC.
+    // Spatial ACK is [124, 1]; seamless ACK is [175, 0] (0 means on).
+    if payload.len() <= 1 {
         return false;
     }
-    apply_noise_update(status, &payload[1..])
+    match payload[0] {
+        MSG_NOISE_CONTROLS => apply_noise_update(status, &payload[1..]),
+        MSG_SET_SPATIAL_AUDIO => {
+            if !status.model.has_spatial() {
+                return false;
+            }
+            apply_optional_flag(&mut status.spatial, true, Some(payload[1] == 1))
+        }
+        MSG_SET_SEAMLESS_CONNECTION => {
+            if !status.model.has_seamless() {
+                return false;
+            }
+            apply_optional_flag(&mut status.seamless, true, Some(payload[1] == 0))
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -672,5 +728,62 @@ mod test {
         assert_eq!(status.left.level, 80);
         assert!(status.left.wearing);
         assert!(status.right.wearing);
+    }
+
+    #[test]
+    fn buds3_pro_extended_status_reads_spatial_off_and_seamless_on() {
+        let frame = decode_frame(&extended_off_wearing()).unwrap();
+        let mut status = Status::default();
+        status.apply_model(Model::Buds3Pro);
+        apply_frame(&mut status, &frame);
+        assert_eq!(status.spatial, Some(false));
+        assert_eq!(status.seamless, Some(true));
+    }
+
+    #[test]
+    fn unknown_model_hides_spatial_and_seamless() {
+        let frame = decode_frame(&extended_off_wearing()).unwrap();
+        let mut status = Status::default();
+        apply_frame(&mut status, &frame);
+        assert_eq!(status.spatial, None);
+        assert_eq!(status.seamless, None);
+    }
+
+    #[test]
+    fn encodes_spatial_on() {
+        // msgid 124, payload [1]
+        assert_eq!(
+            encode(MSG_SET_SPATIAL_AUDIO, &[1])[3],
+            MSG_SET_SPATIAL_AUDIO
+        );
+        let frame = decode_frame(&encode(MSG_SET_SPATIAL_AUDIO, &[1])).unwrap();
+        assert_eq!(frame.payload, vec![1]);
+    }
+
+    #[test]
+    fn encodes_seamless_on_as_zero() {
+        let frame = decode_frame(&encode(MSG_SET_SEAMLESS_CONNECTION, &[0])).unwrap();
+        assert_eq!(frame.msg_id, MSG_SET_SEAMLESS_CONNECTION);
+        assert_eq!(frame.payload, vec![0]);
+    }
+
+    #[test]
+    fn spatial_ack_sets_on() {
+        let raw = encode(MSG_ACK, &[MSG_SET_SPATIAL_AUDIO, 1]);
+        let frame = decode_frame(&raw).unwrap();
+        let mut status = Status::default();
+        status.apply_model(Model::Buds3Pro);
+        apply_frame(&mut status, &frame);
+        assert_eq!(status.spatial, Some(true));
+    }
+
+    #[test]
+    fn seamless_ack_zero_means_on() {
+        let raw = encode(MSG_ACK, &[MSG_SET_SEAMLESS_CONNECTION, 0]);
+        let frame = decode_frame(&raw).unwrap();
+        let mut status = Status::default();
+        status.apply_model(Model::Buds3Pro);
+        apply_frame(&mut status, &frame);
+        assert_eq!(status.seamless, Some(true));
     }
 }

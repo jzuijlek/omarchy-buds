@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "galaxybuds-common"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "galaxybudsctl"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "galaxybuds-common",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "galaxybudsd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bluer",

@@ -15,6 +15,10 @@ Item {
   property var ancModes: Model.defaultAncModes()
   property bool hasCase: true
   property int ancMode: Model.ANC_UNKNOWN
+  property var spatial: null
+  property var seamless: null
+  property var codec: null
+  property string codecActive: ""
   property bool schemaUnsupported: false
   property var leftBud: Model.defaultBud()
   property var rightBud: Model.defaultBud()
@@ -91,6 +95,10 @@ Item {
     rightBud = status.right
     caseBattery = status.caseBattery
     ancMode = _settle("ancMode", status.ancMode)
+    spatial = _settle("spatial", status.spatial)
+    seamless = _settle("seamless", status.seamless)
+    codec = status.codec
+    codecActive = _settle("codecActive", status.codec && status.codec.active ? status.codec.active : "")
   }
 
   function _settle(field, reported) {
@@ -138,6 +146,21 @@ Item {
     var at = modes.indexOf(ancMode)
     // An unknown current mode has no next one, so start at the head instead of past it.
     setAncMode(at < 0 ? modes[0] : modes[(at + 1) % modes.length])
+  }
+
+  function setSpatial(on) {
+    if (spatial !== true && spatial !== false) return
+    _send(on ? "spatial:on" : "spatial:off", "spatial", on)
+  }
+
+  function setSeamless(on) {
+    if (seamless !== true && seamless !== false) return
+    _send(on ? "seamless:on" : "seamless:off", "seamless", on)
+  }
+
+  function setCodec(profile) {
+    if (!profile) return
+    _send("codec:" + profile, "codecActive", profile)
   }
 
   Timer {

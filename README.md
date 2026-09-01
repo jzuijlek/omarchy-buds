@@ -1,7 +1,8 @@
 # Galaxy Buds for Omarchy
 
 Battery for each bud and the case, the listening modes the pair actually
-has, and wear state, drawn in Omarchy's own panel idiom.
+has, wear state, 360 Audio, Quick connect, and the Bluetooth codec
+PipeWire offers for that card, drawn in Omarchy's own panel idiom.
 
 <p align="center">
   <img src="preview.png" alt="The Galaxy Buds panel open in the Omarchy bar" width="380">
@@ -52,13 +53,22 @@ The daemon picks the connected pair, then any identified Galaxy Buds. Pass
 - **Listening mode** — the subset that pair actually has, from Off / Ambient
   / Adaptive / Noise Cancellation. The panel does not offer a mode the
   firmware will ignore.
+- **360 Audio and Quick connect** when that pair reports them over SPP.
+  Quick connect is Samsung Seamless Connection (roam to another paired
+  host), not BlueZ connect. 360 Audio is the buds-side flag; it may not
+  spatialize PipeWire output on Linux.
+- **Codec** — the A2DP (or headset) profiles PipeWire offers for this
+  pair's card. Auto is `a2dp-sink`. Hidden when `pactl` is missing.
+
+The hero title is the BlueZ alias (`device_name`), falling back to the
+model name.
 
 ## Deliberately absent
 
 - **Volume and output device** live in the stock Audio panel.
 - **Connect, disconnect and forget** live in the stock Bluetooth panel, and
   in `omarchy bluetooth device`.
-- **Voice Detect, Siren Detect, EQ, 360 Audio, Blade Lights, pinch mapping**
+- **Voice Detect, Siren Detect, EQ, Blade Lights, pinch mapping**
   are real Wearable-app settings this daemon does not speak. See
   [knowledge/plugin-design-decisions.md](knowledge/plugin-design-decisions.md).
 

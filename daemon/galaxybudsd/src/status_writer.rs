@@ -46,7 +46,9 @@ impl StatusWriter {
             tokio::fs::create_dir_all(parent).await?;
         }
 
-        let tmp_path = self.path.with_extension(format!("json.tmp.{}", std::process::id()));
+        let tmp_path = self
+            .path
+            .with_extension(format!("json.tmp.{}", std::process::id()));
         tokio::fs::write(&tmp_path, rendered.as_bytes()).await?;
         tokio::fs::rename(&tmp_path, &self.path).await?;
         Ok(())

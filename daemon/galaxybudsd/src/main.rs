@@ -5,6 +5,7 @@
 //! on change. A Unix socket at `$XDG_RUNTIME_DIR/galaxybuds.sock` accepts
 //! control verbs from `galaxybudsctl`.
 
+mod codec;
 mod spp_link;
 mod status_writer;
 
@@ -67,7 +68,14 @@ async fn main() -> Result<()> {
         cmd_rx,
         writer.clone(),
     );
-    let control_task = control_socket::serve(socket_path.clone(), status.clone(), cmd_tx, writer.clone());
+    let control_task = control_socket::serve(
+        socket_path.clone(),
+        resolved.addr,
+        status.clone(),
+        cmd_tx,
+        writer.clone(),
+    );
+    let codec_task = codec::run(resolved.addr, status.clone(), writer.clone());
 
     tokio::select! {
         res = link_task => {
@@ -78,6 +86,11 @@ async fn main() -> Result<()> {
         res = control_task => {
             if let Err(err) = res {
                 tracing::error!(error = ?err, "control socket task ended");
+            }
+        }
+        res = codec_task => {
+            if let Err(err) = res {
+                tracing::error!(error = ?err, "codec watch ended");
             }
         }
         _ = shutdown_signal() => {
@@ -113,13 +126,14 @@ mod control_socket {
     use tokio::net::UnixListener;
     use tokio::sync::Mutex;
 
-    use galaxybuds_common::{encode_verb, parse_verb, Status, Verb};
+    use galaxybuds_common::{parse_verb, Status, Verb};
 
     use crate::spp_link::Command;
     use crate::status_writer::StatusWriter;
 
     pub async fn serve(
         path: std::path::PathBuf,
+        addr: bluer::Address,
         status: Arc<Mutex<Status>>,
         commands: crate::spp_link::CommandTx,
         writer: StatusWriter,
@@ -138,8 +152,14 @@ mod control_socket {
 
         loop {
             let (stream, _) = listener.accept().await?;
-            if let Err(err) =
-                handle_connection(stream, status.clone(), commands.clone(), writer.clone()).await
+            if let Err(err) = handle_connection(
+                stream,
+                addr,
+                status.clone(),
+                commands.clone(),
+                writer.clone(),
+            )
+            .await
             {
                 tracing::debug!(error = ?err, "control connection ended with an error");
             }
@@ -148,6 +168,7 @@ mod control_socket {
 
     async fn handle_connection(
         stream: tokio::net::UnixStream,
+        addr: bluer::Address,
         status: Arc<Mutex<Status>>,
         commands: crate::spp_link::CommandTx,
         writer: StatusWriter,
@@ -160,7 +181,7 @@ mod control_socket {
         };
 
         let response = match parse_verb(&line) {
-            Ok(verb) => apply_verb(verb, &status, &commands, &writer).await,
+            Ok(verb) => apply_verb(verb, addr, &status, &commands, &writer).await,
             Err(msg) => format!("error: {msg}"),
         };
 
@@ -171,26 +192,22 @@ mod control_socket {
 
     async fn apply_verb(
         verb: Verb,
+        addr: bluer::Address,
         status: &Arc<Mutex<Status>>,
         commands: &crate::spp_link::CommandTx,
         writer: &StatusWriter,
     ) -> String {
-        if verb == Verb::Refresh {
-            let snapshot = status.lock().await.clone();
-            writer.publish(&snapshot).await;
-            return "ok".to_string();
-        }
-
-        if !status.lock().await.connected {
-            return "error: not connected to Galaxy Buds".to_string();
-        }
-
-        let Some(_frame) = encode_verb(verb) else {
-            return "error: refresh has no frame to send".to_string();
-        };
-
         match verb {
+            Verb::Refresh => {
+                let snapshot = status.lock().await.clone();
+                writer.publish(&snapshot).await;
+                "ok".to_string()
+            }
+            Verb::Codec(profile) => crate::codec::set_profile(addr, &profile, status, writer).await,
             Verb::Anc(mode) => {
+                if !status.lock().await.connected {
+                    return "error: not connected to Galaxy Buds".to_string();
+                }
                 if !status.lock().await.supports_anc(mode) {
                     return "error: this pair does not support that listening mode".to_string();
                 }
@@ -199,7 +216,30 @@ mod control_socket {
                 }
                 "ok".to_string()
             }
-            Verb::Refresh => "ok".to_string(),
+            Verb::Spatial(on) => {
+                if !status.lock().await.connected {
+                    return "error: not connected to Galaxy Buds".to_string();
+                }
+                if !status.lock().await.model.has_spatial() {
+                    return "error: this pair does not support 360 Audio".to_string();
+                }
+                if commands.send(Command::SetSpatial(on)).await.is_err() {
+                    return "error: spp link is gone".to_string();
+                }
+                "ok".to_string()
+            }
+            Verb::Seamless(on) => {
+                if !status.lock().await.connected {
+                    return "error: not connected to Galaxy Buds".to_string();
+                }
+                if !status.lock().await.model.has_seamless() {
+                    return "error: this pair does not support Quick connect".to_string();
+                }
+                if commands.send(Command::SetSeamless(on)).await.is_err() {
+                    return "error: spp link is gone".to_string();
+                }
+                "ok".to_string()
+            }
         }
     }
 }

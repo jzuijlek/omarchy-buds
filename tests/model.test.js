@@ -3,7 +3,7 @@
 
 const source = Deno.readTextFileSync(new URL("../Model.js", import.meta.url))
 const Model = new Function(
-  source + "; return { parseStatus, budFrom, caseFrom, defaultBud, defaultCase, ancModeName, ancModeVerb, availableModes, defaultAncModes, modeIsAvailable, levelFraction, levelText, budMeta, elideError, LEVEL_UNKNOWN, ANC_UNKNOWN, ANC_OFF, ANC_ANC, ANC_AMBIENT, ANC_ADAPTIVE, MAX_ERROR_CHARS }"
+  source + "; return { parseStatus, budFrom, caseFrom, defaultBud, defaultCase, ancModeName, ancModeVerb, availableModes, defaultAncModes, modeIsAvailable, levelFraction, levelText, budMeta, elideError, codecFrom, optionalBool, LEVEL_UNKNOWN, ANC_UNKNOWN, ANC_OFF, ANC_ANC, ANC_AMBIENT, ANC_ADAPTIVE, MAX_ERROR_CHARS }"
 )()
 
 let failures = 0
@@ -28,6 +28,9 @@ check("live case", good.caseBattery, { level: 88, charging: false })
 check("live ancMode", good.ancMode, Model.ANC_ANC)
 check("live line without anc_modes still offers all four", good.ancModes, Model.defaultAncModes())
 check("live line without has_case still shows the case", good.hasCase, true)
+check("live line without spatial hides 360 Audio", good.spatial, null)
+check("live line without seamless hides Quick connect", good.seamless, null)
+check("live line without codec hides the codec row", good.codec, null)
 
 const fresh = Model.parseStatus('{"connected":false,"anc_mode":-1,"schema_version":1}')
 check("fresh line parses", fresh.ok, true)
@@ -77,6 +80,15 @@ check("buds3 published modes", buds3.ancModes, [Model.ANC_OFF, Model.ANC_ANC])
 const original = Model.parseStatus('{"schema_version":1,"connected":true,"model":"buds","model_name":"Galaxy Buds","anc_mode":-1,"anc_modes":[],"has_case":false}')
 check("original buds hide the case", original.hasCase, false)
 check("original buds hide listening mode", original.ancModes, [])
+
+const extras = Model.parseStatus('{"schema_version":1,"connected":true,"spatial":true,"seamless":false,"codec":{"card":"bluez_card.AA","active":"a2dp-sink","codec":"AAC","mode":"a2dp","options":[{"value":"a2dp-sink","label":"Auto"},{"value":"a2dp-sink-sbc","label":"SBC"}]}}')
+check("spatial true parses", extras.spatial, true)
+check("seamless false parses", extras.seamless, false)
+check("codec active parses", extras.codec.active, "a2dp-sink")
+check("codec options length", extras.codec.options.length, 2)
+check("codec first label", extras.codec.options[0].label, "Auto")
+check("optionalBool leaves omitted as null", Model.optionalBool(undefined), null)
+check("codecFrom rejects garbage", Model.codecFrom("nope"), null)
 
 check("an unknown level draws an empty track", Model.levelFraction(Model.LEVEL_UNKNOWN), 0)
 check("a level above 100 is clamped", Model.levelFraction(140), 1)

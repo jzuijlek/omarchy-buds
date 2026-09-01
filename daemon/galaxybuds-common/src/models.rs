@@ -184,6 +184,80 @@ impl Model {
             _ => None,
         }
     }
+
+    /// Whether this model has a 360 Audio byte at all. Unknown and later
+    /// unmeasured models hide the toggle rather than reading a byte that
+    /// means something else.
+    pub fn has_spatial(self) -> bool {
+        matches!(
+            self,
+            Self::BudsLive
+                | Self::BudsPro
+                | Self::Buds2
+                | Self::Buds2Pro
+                | Self::BudsFe
+                | Self::Buds3
+                | Self::Buds3Pro
+        )
+    }
+
+    /// Byte index of the 360 Audio flag in an EXTENDED_STATUS payload.
+    /// `revision` is payload[0]. 1 means on.
+    pub fn spatial_offset(self, revision: u8) -> Option<usize> {
+        let (offset, min_revision) = match self {
+            Self::BudsLive => (24, 9),
+            Self::BudsPro => (28, 2),
+            Self::Buds2 => (35, 8),
+            Self::Buds2Pro => (35, 1),
+            Self::BudsFe | Self::Buds3 | Self::Buds3Pro => (35, 0),
+            _ => return None,
+        };
+        gated_offset(offset, min_revision, revision)
+    }
+
+    /// Whether this model reports Seamless Connection (Quick connect).
+    pub fn has_seamless(self) -> bool {
+        matches!(
+            self,
+            Self::BudsPlus
+                | Self::BudsLive
+                | Self::BudsPro
+                | Self::Buds2
+                | Self::Buds2Pro
+                | Self::BudsFe
+                | Self::BudsCore
+                | Self::Buds3
+                | Self::Buds3Pro
+                | Self::Buds3Fe
+        )
+    }
+
+    /// Byte index of the Seamless Connection flag in an EXTENDED_STATUS
+    /// payload. `revision` is payload[0]. 0 means on (the wire is inverted).
+    pub fn seamless_offset(self, revision: u8) -> Option<usize> {
+        let (offset, min_revision) = match self {
+            Self::BudsPlus => (21, 11),
+            Self::BudsLive
+            | Self::BudsPro
+            | Self::Buds2
+            | Self::Buds2Pro
+            | Self::BudsFe
+            | Self::BudsCore
+            | Self::Buds3
+            | Self::Buds3Pro
+            | Self::Buds3Fe => (19, 0),
+            _ => return None,
+        };
+        gated_offset(offset, min_revision, revision)
+    }
+}
+
+fn gated_offset(offset: usize, min_revision: u8, revision: u8) -> Option<usize> {
+    if revision >= min_revision {
+        Some(offset)
+    } else {
+        None
+    }
 }
 
 /// Coloured model id from the `d908aab5-...` UUID suffix, as u16.
@@ -309,7 +383,10 @@ mod test {
         assert_eq!(model_from_name("Galaxy Buds3"), Some(Model::Buds3));
         assert_eq!(model_from_name("Buds2 Pro"), Some(Model::Buds2Pro));
         assert_eq!(model_from_name("Galaxy Buds2"), Some(Model::Buds2));
-        assert_eq!(model_from_name("Galaxy Buds+ (Black)"), Some(Model::BudsPlus));
+        assert_eq!(
+            model_from_name("Galaxy Buds+ (Black)"),
+            Some(Model::BudsPlus)
+        );
         assert_eq!(model_from_name("Galaxy Buds (White)"), Some(Model::Buds));
         assert_eq!(model_from_name("Buds Live"), Some(Model::BudsLive));
         assert_eq!(model_from_name("someone's buds pro"), Some(Model::BudsPro));
@@ -320,10 +397,7 @@ mod test {
     fn spp_new_colour_uuid_wins_over_the_alias() {
         assert_eq!(
             identify(
-                [
-                    "d908aab5-7a90-4cbe-8641-86a553db0154",
-                    SPP_NEW,
-                ],
+                ["d908aab5-7a90-4cbe-8641-86a553db0154", SPP_NEW,],
                 "renamed"
             ),
             Some(Model::Buds3Pro)
@@ -374,6 +448,22 @@ mod test {
         assert_eq!(Model::Buds.framing(), Framing::Legacy);
         assert_eq!(Model::BudsPlus.anc_modes(), &[] as &[i32]);
         assert_eq!(Model::BudsLive.anc_modes(), &[] as &[i32]);
+    }
+
+    #[test]
+    fn spatial_and_seamless_offsets_are_firmware_gated() {
+        assert_eq!(Model::Buds3Pro.spatial_offset(0), Some(35));
+        assert_eq!(Model::Buds2.spatial_offset(7), None);
+        assert_eq!(Model::Buds2.spatial_offset(8), Some(35));
+        assert_eq!(Model::BudsPlus.seamless_offset(10), None);
+        assert_eq!(Model::BudsPlus.seamless_offset(11), Some(21));
+        assert!(!Model::Buds.has_spatial());
+        assert!(!Model::Buds.has_seamless());
+        assert!(!Model::Unknown.has_spatial());
+        assert!(!Model::Buds4.has_spatial());
+        assert!(!Model::Buds4.has_seamless());
+        assert!(Model::Buds3Fe.has_seamless());
+        assert!(!Model::Buds3Fe.has_spatial());
     }
 
     #[test]

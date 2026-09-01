@@ -13,6 +13,9 @@ async fn main() -> ExitCode {
     let Some(verb) = std::env::args().nth(1) else {
         eprintln!("usage: galaxybudsctl <verb>");
         eprintln!("  e.g.: galaxybudsctl anc:ambient");
+        eprintln!("       galaxybudsctl spatial:on");
+        eprintln!("       galaxybudsctl seamless:off");
+        eprintln!("       galaxybudsctl codec:a2dp-sink");
         return ExitCode::from(2);
     };
 
@@ -42,7 +45,9 @@ async fn send(verb: &str) -> anyhow::Result<String> {
     let stream = tokio::time::timeout(Duration::from_secs(3), UnixStream::connect(&path))
         .await
         .map_err(|_| anyhow::anyhow!("timed out connecting to galaxybudsd"))?
-        .map_err(|err| anyhow::anyhow!("could not reach galaxybudsd at {}: {err}", path.display()))?;
+        .map_err(|err| {
+            anyhow::anyhow!("could not reach galaxybudsd at {}: {err}", path.display())
+        })?;
 
     let (read_half, mut write_half) = stream.into_split();
     write_half.write_all(verb.as_bytes()).await?;

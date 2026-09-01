@@ -14,7 +14,8 @@ use tokio::sync::{mpsc, Mutex};
 
 use galaxybuds_common::{
     apply_frame, encode_for_model, feed_frames_for_model, identify, looks_like_galaxy_buds_name,
-    AncMode, Model, Status, MSG_NOISE_CONTROLS, SPP_LEGACY, SPP_NEW, SPP_SMEP, SPP_STANDARD,
+    AncMode, Model, Status, MSG_NOISE_CONTROLS, MSG_SET_SEAMLESS_CONNECTION, MSG_SET_SPATIAL_AUDIO,
+    SPP_LEGACY, SPP_NEW, SPP_SMEP, SPP_STANDARD,
 };
 
 use crate::status_writer::StatusWriter;
@@ -24,6 +25,8 @@ pub type CommandTx = mpsc::Sender<Command>;
 #[derive(Debug, Clone)]
 pub enum Command {
     SetAnc(i32),
+    SetSpatial(bool),
+    SetSeamless(bool),
 }
 
 /// Runs forever: connect, serve, and on any disconnect wait briefly and try
@@ -72,7 +75,10 @@ async fn run_once(
     commands: &Arc<Mutex<mpsc::Receiver<Command>>>,
     writer: &StatusWriter,
 ) -> Result<()> {
-    tracing::info!(model = model.slug(), "connecting to Galaxy Buds SPP profile");
+    tracing::info!(
+        model = model.slug(),
+        "connecting to Galaxy Buds SPP profile"
+    );
     let mut stream = connect_spp_rfcomm(session, dev, model).await?;
     tracing::info!("SPP profile connected");
 
@@ -101,6 +107,19 @@ async fn run_once(
                             continue;
                         };
                         let frame = encode_for_model(model, MSG_NOISE_CONTROLS, &[anc as u8]);
+                        if let Err(err) = stream.write_all(&frame).await {
+                            return Err(err.into());
+                        }
+                    }
+                    Some(Command::SetSpatial(on)) => {
+                        let frame = encode_for_model(model, MSG_SET_SPATIAL_AUDIO, &[u8::from(on)]);
+                        if let Err(err) = stream.write_all(&frame).await {
+                            return Err(err.into());
+                        }
+                    }
+                    Some(Command::SetSeamless(on)) => {
+                        let frame =
+                            encode_for_model(model, MSG_SET_SEAMLESS_CONNECTION, &[u8::from(!on)]);
                         if let Err(err) = stream.write_all(&frame).await {
                             return Err(err.into());
                         }
@@ -154,14 +173,19 @@ async fn connect_spp_rfcomm(session: &Session, dev: &Device, model: Model) -> Re
     }
 
     for uuid_str in spp_uuid_candidates(model) {
-        match tokio::time::timeout(Duration::from_secs(6), connect_via_profile(session, dev, uuid_str))
-            .await
+        match tokio::time::timeout(
+            Duration::from_secs(6),
+            connect_via_profile(session, dev, uuid_str),
+        )
+        .await
         {
             Ok(Ok(stream)) => {
                 tracing::info!(uuid = uuid_str, "spp profile connected");
                 return Ok(stream);
             }
-            Ok(Err(err)) => tracing::warn!(uuid = uuid_str, error = ?err, "spp profile connect failed"),
+            Ok(Err(err)) => {
+                tracing::warn!(uuid = uuid_str, error = ?err, "spp profile connect failed")
+            }
             Err(_) => tracing::warn!(uuid = uuid_str, "spp profile connect timed out"),
         }
     }
@@ -281,12 +305,9 @@ pub async fn resolve_device(session: &Session, device: Option<&str>) -> Result<R
         }
     }
 
-    connected
-        .or(named)
-        .or(spp_new)
-        .ok_or_else(|| {
-            anyhow::anyhow!("no paired Galaxy Buds found; pair them first, or pass --device <MAC>")
-        })
+    connected.or(named).or(spp_new).ok_or_else(|| {
+        anyhow::anyhow!("no paired Galaxy Buds found; pair them first, or pass --device <MAC>")
+    })
 }
 
 async fn identify_device(dev: &Device) -> Option<Model> {

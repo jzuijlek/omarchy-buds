@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use bluer::rfcomm::{Profile, ProfileHandle, ReqError, Role, Stream};
-use bluer::{Address, Device, Session, Uuid};
+use bluer::{Address, Device, DeviceEvent, DeviceProperty, Session, Uuid};
 use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, Mutex};
@@ -44,6 +44,17 @@ pub async fn run(
     let commands = Arc::new(Mutex::new(commands));
 
     loop {
+        if !dev.is_connected().await.unwrap_or(false) {
+            {
+                let mut st = status.lock().await;
+                st.connected = false;
+                st.device_name = dev.alias().await.unwrap_or_default();
+                st.apply_model(model);
+                writer.publish(&st).await;
+            }
+            wait_for_connection(&dev).await;
+        }
+
         {
             let mut st = status.lock().await;
             st.device_name = dev.alias().await.unwrap_or_default();
@@ -56,15 +67,43 @@ pub async fn run(
             Err(err) => tracing::warn!(error = ?err, "spp session failed, reconnecting"),
         }
 
+        let still_connected = dev.is_connected().await.unwrap_or(false);
         {
-            let still_paired = dev.is_connected().await.unwrap_or(false);
             let mut st = status.lock().await;
-            st.connected = still_paired;
+            st.connected = still_connected;
             writer.publish(&st).await;
         }
 
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        if still_connected {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
     }
+}
+
+async fn wait_for_connection(dev: &Device) {
+    tracing::info!("waiting for Galaxy Buds to connect to BlueZ");
+    let mut events = match dev.events().await {
+        Ok(events) => events,
+        Err(err) => {
+            tracing::warn!(error = ?err, "failed to listen for device events");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            return;
+        }
+    };
+
+    if dev.is_connected().await.unwrap_or(false) {
+        tracing::info!("device connected to BlueZ");
+        return;
+    }
+
+    while let Some(event) = events.next().await {
+        if let DeviceEvent::PropertyChanged(DeviceProperty::Connected(true)) = event {
+            tracing::info!("device connected to BlueZ");
+            return;
+        }
+    }
+
+    tokio::time::sleep(Duration::from_secs(5)).await;
 }
 
 async fn run_once(
@@ -165,11 +204,7 @@ fn spp_uuid_candidates(model: Model) -> Vec<&'static str> {
 
 async fn connect_spp_rfcomm(session: &Session, dev: &Device, model: Model) -> Result<Stream> {
     if !dev.is_connected().await.unwrap_or(false) {
-        match tokio::time::timeout(Duration::from_secs(5), dev.connect()).await {
-            Ok(Ok(())) => tracing::debug!("bluez connect succeeded"),
-            Ok(Err(err)) => tracing::warn!(error = ?err, "bluez connect failed, trying spp anyway"),
-            Err(_) => tracing::warn!("bluez connect timed out, trying spp anyway"),
-        }
+        anyhow::bail!("device is not connected to BlueZ");
     }
 
     for uuid_str in spp_uuid_candidates(model) {
